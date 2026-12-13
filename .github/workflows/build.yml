@@ -1,0 +1,89 @@
+name: Build LuckLock
+
+# Push to main: build + lint (debug APK as workflow artifact).
+# Push a tag vX.Y.Z: build the signed RELEASE apk (same keystore every time,
+# stored encrypted in GitHub Secrets) and publish it as a GitHub Release.
+# Phones with LuckLock installed check /releases/latest on launch and
+# offer a one-tap in-app update (see UpdateChecker.java).
+#
+# To publish an update:
+#   1. Bump versionCode + versionName in app/build.gradle.kts
+#   2. git commit, then:  git tag v1.0.1 && git push origin v1.0.1
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Decode release keystore (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          KEYSTORE_B64: ${{ secrets.LUCKLOCK_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.LUCKLOCK_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.LUCKLOCK_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Missing LUCKLOCK_KEYSTORE_B64 secret — release would be unsigned and phones could not update in place."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lucklock-release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/lucklock-release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=lucklock"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Build + lint
+        run: |
+          chmod +x gradlew
+          ./gradlew lintDebug assembleDebug --stacktrace
+
+      - name: Build signed release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk \
+             "LuckLock-${GITHUB_REF_NAME}-release.apk"
+          ls -la LuckLock-*-release.apk
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuckLock-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LuckLock ${{ github.ref_name }}
+          files: LuckLock-*-release.apk
+          body: |
+            LuckLock ${{ github.ref_name }}
+
+            Install (first time) or update (in-app prompt on next launch):
+            download the APK below and open it. All releases are signed with
+            the same key, so updates install in place and keep your settings.
+
+            Workflows / permissions this build needs on the phone:
+            Usage Access, Exact Alarms, Notifications, and (for in-app
+            updates) "Install via unknown apps" for LuckLock.

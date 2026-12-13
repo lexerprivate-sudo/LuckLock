@@ -1,0 +1,16 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# Signing secrets — NEVER commit. The keystore lives outside the repo
+# (../applock-release-keys/) and in GitHub Secrets only.
+keystore.properties
+*.jks
+*.keystore
+
+# Prebuilt APKs are published via GitHub Releases, not committed.
+*.apk
