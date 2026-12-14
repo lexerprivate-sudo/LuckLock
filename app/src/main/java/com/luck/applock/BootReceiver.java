@@ -49,12 +49,21 @@ public class BootReceiver extends BroadcastReceiver {
             // Deadline passed while off / before boot completed: expire.
             LockStore.clear(context);
             AlarmScheduler.cancelUnlock(context);
+            AlarmScheduler.cancelMonitorRetry(context);
             return;
         }
-        // Still locked: alarms were cleared by the reboot — re-arm, and
-        // restart monitoring (BOOT_COMPLETED receivers may start FGS;
-        // failures are caught in MonitoringStarter and retried later).
-        AlarmScheduler.scheduleUnlock(context, unlockAt);
-        MonitoringStarter.start(context);
+        // Still locked: alarms were cleared by the reboot — re-arm them.
+        // MonitoringStarter.ensureRunning starts the service now if Android
+        // allows it AND arms an exact-alarm retry ~20s out. That retry is
+        // essential: Android 12+ rejects foreground-service starts from
+        // boot receivers, and Android 15 may defer BOOT_COMPLETED delivery
+        // itself — the alarm-fired retry is exempt and resurrects the
+        // service seconds after this receiver runs.
+        try {
+            AlarmScheduler.scheduleUnlock(context, unlockAt);
+        } catch (Exception e) {
+            android.util.Log.w("LuckLock", "Boot: unlock alarm re-arm failed", e);
+        }
+        MonitoringStarter.ensureRunning(context);
     }
 }

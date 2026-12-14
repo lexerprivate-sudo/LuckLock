@@ -111,6 +111,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Self-heal: if a lock is active but monitoring died (reboot race,
+        // OEM kill), opening the app revives it immediately — starts from
+        // the foreground activity are always allowed.
+        if (LockStore.isLocked(this)) {
+            MonitoringStarter.ensureRunning(this);
+        }
         refreshPermissions();
         refreshStatus();
         handler.removeCallbacks(ticker);
@@ -894,6 +900,7 @@ public class MainActivity extends Activity {
         }
         LockStore.clear(this);
         AlarmScheduler.cancelUnlock(this);
+        AlarmScheduler.cancelMonitorRetry(this);
         MonitoringStarter.stop(this);
         refreshStatus();
     }
@@ -917,6 +924,7 @@ public class MainActivity extends Activity {
             if (LockStore.unlockAt(this) > 0L) {
                 LockStore.clear(this);
                 AlarmScheduler.cancelUnlock(this);
+                AlarmScheduler.cancelMonitorRetry(this);
             }
             statusView.setText("No active lock");
             statusView.setTextColor(TEXT);

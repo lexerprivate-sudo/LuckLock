@@ -63,6 +63,10 @@ public class MonitoringService extends Service {
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
+        // Keep the resurrection chain alive: if this service is killed while
+        // locked (OEM battery killer, pressure), the heartbeat alarm
+        // restarts it within MONITOR_HEARTBEAT_MS.
+        AlarmScheduler.scheduleMonitorRetry(this, AlarmScheduler.MONITOR_HEARTBEAT_MS);
         if (!running) {
             running = true;
             pollThread = new Thread(this::pollLoop, "monitoring-poll");
@@ -87,12 +91,14 @@ public class MonitoringService extends Service {
             return;
         }
         Set<String> homePkgs = launcherPackages();
+        boolean firstPass = true;
         while (running) {
             try {
                 if (!LockStore.isLocked(this)) {
                     // Expired (alarm under Doze may lag): clean up + exit.
                     LockStore.clear(this);
                     AlarmScheduler.cancelUnlock(this);
+                    AlarmScheduler.cancelMonitorRetry(this);
                     running = false;
                     stopSelf();
                     break;
@@ -101,7 +107,12 @@ public class MonitoringService extends Service {
                 Set<String> blocked = LockStore.blockedPackages(this);
                 if (!blocked.isEmpty()) {
                     long now = System.currentTimeMillis();
-                    UsageEvents events = usm.queryEvents(now - 10_000L, now);
+                    // First pass after (re)start uses a wide window so a
+                    // blocked app already open (e.g. opened right after a
+                    // reboot, before monitoring came back) still shields.
+                    long windowMs = firstPass ? 300_000L : 10_000L;
+                    firstPass = false;
+                    UsageEvents events = usm.queryEvents(now - windowMs, now);
                     UsageEvents.Event event = new UsageEvents.Event();
                     String foreground = null;
                     while (events.hasNextEvent()) {

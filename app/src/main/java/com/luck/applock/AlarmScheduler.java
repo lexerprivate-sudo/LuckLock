@@ -19,6 +19,13 @@ public final class AlarmScheduler {
     public static final String ACTION_UNLOCK = "com.luck.applock.ACTION_UNLOCK";
     private static final int REQUEST_UNLOCK = 1001;
 
+    public static final String ACTION_MONITOR_RETRY = "com.luck.applock.ACTION_MONITOR_RETRY";
+    private static final int REQUEST_MONITOR_RETRY = 1002;
+
+    /** While locked, the monitor-retry alarm re-fires this often to
+     *  resurrect MonitoringService if Android/the OEM killed it. */
+    public static final long MONITOR_HEARTBEAT_MS = 15L * 60_000L;
+
     private AlarmScheduler() {}
 
     public static boolean canScheduleExact(Context context) {
@@ -55,6 +62,53 @@ public final class AlarmScheduler {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         PendingIntent pi = unlockPendingIntent(context, false);
+        if (pi != null) {
+            am.cancel(pi);
+            pi.cancel();
+        }
+    }
+
+    private static PendingIntent monitorRetryPendingIntent(Context context, boolean create) {
+        Intent intent = new Intent(context, AlarmReceiver.class)
+                .setAction(ACTION_MONITOR_RETRY);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (!create) {
+            flags |= PendingIntent.FLAG_NO_CREATE;
+        }
+        return PendingIntent.getBroadcast(context, REQUEST_MONITOR_RETRY, intent, flags);
+    }
+
+    /**
+     * Exact alarm that resurrects MonitoringService while locked. A
+     * receiver fired by an exact alarm may start a foreground service even
+     * from background (Android 12+ exemption) — unlike a boot receiver,
+     * whose start attempt is rejected after reboot. Falls back to an
+     * inexact allow-while-idle alarm when exact alarms aren't permitted.
+     */
+    public static void scheduleMonitorRetry(Context context, long delayMs) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = monitorRetryPendingIntent(context, true);
+        if (pi == null) return;
+        long triggerAt = System.currentTimeMillis() + Math.max(delayMs, 1000L);
+        try {
+            if (canScheduleExact(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        } catch (SecurityException e) {
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public static void cancelMonitorRetry(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = monitorRetryPendingIntent(context, false);
         if (pi != null) {
             am.cancel(pi);
             pi.cancel();

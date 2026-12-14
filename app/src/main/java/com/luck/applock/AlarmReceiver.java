@@ -19,7 +19,17 @@ public class AlarmReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         Context appContext = context.getApplicationContext();
 
-        if (AlarmScheduler.ACTION_UNLOCK.equals(action)) {
+        if (AlarmScheduler.ACTION_MONITOR_RETRY.equals(action)) {
+            // Resurrection heartbeat while locked: exact-alarm receivers are
+            // exempt from background FGS-start restrictions, so this start
+            // succeeds even where a boot receiver's was rejected. Re-arm
+            // the heartbeat so the chain repeats until the lock ends.
+            if (LockStore.isLocked(appContext)) {
+                MonitoringStarter.start(appContext);
+                AlarmScheduler.scheduleMonitorRetry(appContext,
+                        AlarmScheduler.MONITOR_HEARTBEAT_MS);
+            }
+        } else if (AlarmScheduler.ACTION_UNLOCK.equals(action)) {
             long unlockAt = LockStore.unlockAt(appContext);
             if (unlockAt > 0L && System.currentTimeMillis() < unlockAt) {
                 // Clock moved backwards / fired early: re-arm for real deadline.
@@ -27,6 +37,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             } else {
                 // Deadline reached: release the lock.
                 LockStore.clear(appContext);
+                AlarmScheduler.cancelMonitorRetry(appContext);
                 MonitoringStarter.stop(appContext);
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
