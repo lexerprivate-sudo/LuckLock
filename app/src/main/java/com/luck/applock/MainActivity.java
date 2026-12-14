@@ -2,12 +2,16 @@ package com.luck.applock;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.AppOpsManager;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,14 +22,17 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -39,41 +46,50 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * LuckLock main screen:
- *  - permission status + deep links to the special-access settings,
- *  - pick apps to block, pick a duration (preset or custom minutes),
- *  - optional strict mode (no give-up until the deadline),
- *  - start/stop the lock; status counts down from the persisted deadline.
- *
- * The actual lock enforcement lives in MonitoringService + LockStore +
- * AlarmScheduler + BootReceiver (reboot survival).
+ * LuckLock home — deliberately minimal:
+ *   status → apps → duration → strict → one primary button.
+ * The app list lives in a dialog so the home screen never scrolls past the
+ * controls. Permission rows are compact and vanish once everything is granted.
+ * Enforcement stays in MonitoringService/LockStore/BootReceiver.
  */
 public class MainActivity extends Activity {
 
     private static final int REQUEST_POST_NOTIFICATIONS = 42;
-    private static final int[] PRESET_MINUTES = {15, 30, 45, 60, 90, 120, 240, 480};
-    private static final String[] PRESET_LABELS = {
-            "15 minutes", "30 minutes", "45 minutes", "1 hour",
-            "90 minutes", "2 hours", "4 hours", "8 hours"
-    };
+
+    private static final int BG = Color.parseColor("#F7F8FA");
+    private static final int SURFACE = Color.WHITE;
+    private static final int TEXT = Color.parseColor("#111827");
+    private static final int TEXT_SECONDARY = Color.parseColor("#6B7280");
+    private static final int ACCENT = Color.parseColor("#2563EB");
+    private static final int DANGER = Color.parseColor("#DC2626");
+    private static final int SUCCESS = Color.parseColor("#16A34A");
+    private static final int WARNING = Color.parseColor("#D97706");
+    private static final int DIVIDER = Color.parseColor("#E5E7EB");
+    private static final int CHIP_BG = Color.parseColor("#F3F4F6");
+
+    private static final int[] PRESET_MINUTES = {15, 30, 60, 120, 240};
+    private static final String[] PRESET_LABELS = {"15m", "30m", "1h", "2h", "4h"};
 
     private final Set<String> selectedPkgs = new HashSet<>();
-    private final List<CheckBox> appCheckBoxes = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final List<ResolveInfo> allApps = new ArrayList<>();
+
+    private LinearLayout permissionsCard;
+    private final List<TextView> permDots = new ArrayList<>();
+    private final List<Button> permButtons = new ArrayList<>();
 
     private TextView statusView;
-    private TextView updateStatusView;
-    private boolean updatePrompted = false;
-    private TextView permUsageView;
-    private TextView permExactView;
-    private TextView permNotifView;
-    private TextView permBatteryView;
-    private LinearLayout appsContainer;
-    private Spinner durationSpinner;
-    private EditText customMinutesView;
-    private CheckBox strictCheckBox;
+    private TextView statusSubView;
+    private TextView appsValue;
+    private TextView appsChevron;
+    private final List<TextView> durationChips = new ArrayList<>();
+    private int selectedPreset = 1; // 30m
+    private Integer customMinutes = null;
+    private Switch strictSwitch;
     private Button startButton;
     private Button stopButton;
+    private TextView updateStatusView;
+    private boolean updatePrompted = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -87,9 +103,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
+        if (LockStore.isLocked(this)) applyDurationFromActiveLock();
         loadAppsAsync();
-        requestNotificationPermissionIfNeeded();
-        checkForUpdates(false); // silent auto-check once per launch
+        checkForUpdates(false);
     }
 
     @Override
@@ -113,60 +129,121 @@ public class MainActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private TextView label(String text, int textSizeSp, boolean bold) {
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private GradientDrawable roundedStroke(int fill, int stroke, int radiusDp) {
+        GradientDrawable d = rounded(fill, radiusDp);
+        d.setStroke(dp(1), stroke);
+        return d;
+    }
+
+    private TextView text(String value, int sizeSp, int color, boolean bold) {
         TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextSize(textSizeSp);
-        if (bold) tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+        tv.setText(value);
+        tv.setTextSize(sizeSp);
+        tv.setTextColor(color);
+        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
         return tv;
     }
 
-    private Button permButton(String text, View.OnClickListener listener) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setOnClickListener(listener);
-        return b;
+    private TextView sectionLabel(String value) {
+        TextView tv = text(value.toUpperCase(), 11, TEXT_SECONDARY, true);
+        try {
+            tv.setLetterSpacing(0.12f);
+        } catch (Exception ignored) {
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(24);
+        lp.bottomMargin = dp(10);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(SURFACE, 16));
+        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        try {
+            card.setElevation(dp(1));
+        } catch (Exception ignored) {
+        }
+        return card;
     }
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(20), dp(20), dp(20));
+        root.setPadding(dp(20), dp(24), dp(20), dp(28));
         scroll.addView(root);
 
-        root.addView(label("LuckLock", 28, true));
-        root.addView(label("Block apps for a duration you choose. "
-                + "The lock survives restarts — set it and put the phone away.", 14, false));
+        // Header ------------------------------------------------------
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Permissions -----------------------------------------------
-        root.addView(spacer(16));
-        root.addView(label("Permissions (all required for a reliable lock)", 16, true));
+        ImageView iconBox = new ImageView(this);
+        iconBox.setImageResource(android.R.drawable.ic_lock_lock);
+        iconBox.setColorFilter(Color.WHITE);
+        iconBox.setBackground(rounded(ACCENT, 12));
+        iconBox.setPadding(dp(9), dp(9), dp(9), dp(9));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        iconLp.rightMargin = dp(12);
+        iconBox.setLayoutParams(iconLp);
+        header.addView(iconBox);
 
-        permUsageView = label("", 14, false);
-        root.addView(permUsageView);
-        root.addView(permButton("Grant Usage Access",
-                v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
+        header.addView(text("LuckLock", 22, TEXT, true));
+        root.addView(header);
 
-        permExactView = label("", 14, false);
-        root.addView(permExactView);
-        root.addView(permButton("Grant Exact Alarms", v -> {
+        // Status --------------------------------------------------------
+        LinearLayout statusCard = card();
+        statusCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        scLp.topMargin = dp(20);
+        statusCard.setLayoutParams(scLp);
+        statusView = text("No active lock", 20, TEXT, true);
+        statusSubView = text("", 13, TEXT_SECONDARY, false);
+        statusSubView.setPadding(0, dp(4), 0, 0);
+        statusSubView.setVisibility(View.GONE);
+        statusCard.addView(statusView);
+        statusCard.addView(statusSubView);
+        root.addView(statusCard);
+
+        // Permissions (hidden once all granted) -------------------------
+        permissionsCard = card();
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pcLp.topMargin = dp(12);
+        permissionsCard.setLayoutParams(pcLp);
+        TextView permTitle = text("Permissions", 14, TEXT, true);
+        permissionsCard.addView(permTitle);
+        addPermissionRow("Usage access", () ->
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        addPermissionRow("Exact alarms", () -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-                        .setData(Uri.parse("package:" + getPackageName()));
-                startActivity(intent);
+                startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                        .setData(Uri.parse("package:" + getPackageName())));
             } else {
-                toast("Exact alarms are allowed by default on this Android version");
+                toast("Allowed by default on this Android version");
             }
-        }));
-
-        permNotifView = label("", 14, false);
-        root.addView(permNotifView);
-        root.addView(permButton("Allow Notifications", v -> requestNotificationPermissionIfNeeded()));
-
-        permBatteryView = label("", 14, false);
-        root.addView(permBatteryView);
-        root.addView(permButton("Exempt from Battery Optimisation", v -> {
+        });
+        addPermissionRow("Display over apps", () ->
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        .setData(Uri.parse("package:" + getPackageName()))));
+        if (Build.VERSION.SDK_INT >= 33) {
+            addPermissionRow("Notifications", this::requestNotificationPermissionIfNeeded);
+        }
+        addPermissionRow("Battery exemption", () -> {
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                     .setData(Uri.parse("package:" + getPackageName()));
             try {
@@ -174,73 +251,241 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             }
-        }));
+        });
+        root.addView(permissionsCard);
 
-        // Status ------------------------------------------------------
-        root.addView(spacer(16));
-        statusView = label("", 16, true);
-        root.addView(statusView);
+        // Apps ----------------------------------------------------------
+        root.addView(sectionLabel("Apps to block"));
+        LinearLayout appsCard = card();
+        appsCard.setPadding(dp(16), dp(14), dp(12), dp(14));
+        appsCard.setOnClickListener(v -> {
+            if (LockStore.isLocked(this)) {
+                toast("Apps are locked");
+            } else {
+                showAppPicker();
+            }
+        });
+        LinearLayout appsRow = new LinearLayout(this);
+        appsRow.setOrientation(LinearLayout.HORIZONTAL);
+        appsRow.setGravity(Gravity.CENTER_VERTICAL);
+        appsValue = text("Choose apps", 15, TEXT, false);
+        appsValue.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        appsRow.addView(appsValue);
+        appsChevron = text("›", 24, TEXT_SECONDARY, false);
+        appsChevron.setPadding(dp(8), 0, dp(4), 0);
+        appsRow.addView(appsChevron);
+        appsCard.addView(appsRow);
+        root.addView(appsCard);
 
-        // Duration ----------------------------------------------------
-        root.addView(spacer(16));
-        root.addView(label("Lock duration", 16, true));
-        durationSpinner = new Spinner(this);
-        durationSpinner.setAdapter(new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_dropdown_item,
-                new ArrayList<>(List.of(PRESET_LABELS))));
-        durationSpinner.setSelection(1); // 30 minutes default
-        root.addView(durationSpinner);
+        // Duration ------------------------------------------------------
+        root.addView(sectionLabel("Duration"));
+        LinearLayout durationGrid = new LinearLayout(this);
+        durationGrid.setOrientation(LinearLayout.VERTICAL);
 
-        customMinutesView = new EditText(this);
-        customMinutesView.setHint("Custom minutes (optional — overrides preset)");
-        customMinutesView.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(customMinutesView);
+        LinearLayout rowOne = new LinearLayout(this);
+        rowOne.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout rowTwo = new LinearLayout(this);
+        rowTwo.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowTwoLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowTwoLp.topMargin = dp(8);
+        rowTwo.setLayoutParams(rowTwoLp);
 
-        strictCheckBox = new CheckBox(this);
-        strictCheckBox.setText("Strict mode (cannot give up until time is up)");
-        root.addView(strictCheckBox);
+        for (int i = 0; i < PRESET_LABELS.length; i++) {
+            final int index = i;
+            TextView chip = durationChip(PRESET_LABELS[i]);
+            int position = i < 3 ? i : i - 3;
+            setChipMargins(chip, position == 0, position == 2);
+            chip.setOnClickListener(v -> {
+                if (LockStore.isLocked(this)) return;
+                customMinutes = null;
+                selectedPreset = index;
+                refreshChips();
+            });
+            durationChips.add(chip);
+            (i < 3 ? rowOne : rowTwo).addView(chip);
+        }
 
-        startButton = new Button(this);
-        startButton.setText("Start Lock");
+        TextView customChip = durationChip("Custom");
+        setChipMargins(customChip, false, true);
+        customChip.setOnClickListener(v -> {
+            if (!LockStore.isLocked(this)) showCustomDurationDialog();
+        });
+        durationChips.add(customChip);
+        rowTwo.addView(customChip);
+
+        durationGrid.addView(rowOne);
+        durationGrid.addView(rowTwo);
+        root.addView(durationGrid);
+        refreshChips();
+
+        // Strict mode ---------------------------------------------------
+        LinearLayout strictRow = new LinearLayout(this);
+        strictRow.setOrientation(LinearLayout.HORIZONTAL);
+        strictRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams strictLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        strictLp.topMargin = dp(22);
+        strictRow.setLayoutParams(strictLp);
+        LinearLayout strictTexts = new LinearLayout(this);
+        strictTexts.setOrientation(LinearLayout.VERTICAL);
+        strictTexts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        strictTexts.addView(text("Strict mode", 15, TEXT, true));
+        TextView strictHint = text("Can't end the lock early", 12, TEXT_SECONDARY, false);
+        strictHint.setPadding(0, dp(2), 0, 0);
+        strictTexts.addView(strictHint);
+        strictRow.addView(strictTexts);
+        strictSwitch = new Switch(this);
+        strictRow.addView(strictSwitch);
+        root.addView(strictRow);
+
+        // Actions -------------------------------------------------------
+        startButton = primaryButton("Start lock");
         startButton.setOnClickListener(v -> startLock());
+        LinearLayout.LayoutParams startLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+        startLp.topMargin = dp(22);
+        startButton.setLayoutParams(startLp);
         root.addView(startButton);
 
         stopButton = new Button(this);
-        stopButton.setText("Stop Lock (give up)");
-        stopButton.setOnClickListener(v -> stopLock());
+        stopButton.setText("End lock early");
+        stopButton.setAllCaps(false);
+        stopButton.setTextColor(DANGER);
+        stopButton.setTextSize(15);
+        stopButton.setBackground(roundedStroke(Color.WHITE, DIVIDER, 14));
+        stopButton.setOnClickListener(v -> confirmEndLock());
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        stopLp.topMargin = dp(10);
+        stopButton.setLayoutParams(stopLp);
+        stopButton.setVisibility(View.GONE);
         root.addView(stopButton);
 
-        // Updates -----------------------------------------------------
-        root.addView(spacer(16));
-        root.addView(label("Updates", 16, true));
-        updateStatusView = label("Version " + UpdateChecker.currentVersionName(this)
-                + " — updates are checked automatically on launch.", 13, false);
+        // Footer --------------------------------------------------------
+        updateStatusView = text("", 12, TEXT_SECONDARY, false);
+        updateStatusView.setGravity(Gravity.CENTER);
+        updateStatusView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        usLp.topMargin = dp(24);
+        updateStatusView.setLayoutParams(usLp);
         root.addView(updateStatusView);
-        Button updateButton = new Button(this);
-        updateButton.setText("Check for updates");
-        updateButton.setOnClickListener(v -> checkForUpdates(true));
-        root.addView(updateButton);
 
-        // App picker ----------------------------------------------------
-        root.addView(spacer(16));
-        root.addView(label("Apps to block", 16, true));
-        root.addView(label("Tick the apps. Your selection is remembered.", 13, false));
-        appsContainer = new LinearLayout(this);
-        appsContainer.setOrientation(LinearLayout.VERTICAL);
-        root.addView(appsContainer);
-        TextView loading = label("Loading apps…", 14, false);
-        loading.setId(View.generateViewId());
-        appsContainer.addView(loading);
+        // Absorbs leftover height so the footer sits at the bottom on tall
+        // screens, while collapsing to zero when the content is scrollable.
+        View footerSpacer = new View(this);
+        footerSpacer.setLayoutParams(new LinearLayout.LayoutParams(
+                0, 0, 1f));
+        root.addView(footerSpacer);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        footerLp.topMargin = dp(18);
+        footer.setLayoutParams(footerLp);
+
+        TextView versionView = text(
+                "v" + UpdateChecker.currentVersionName(this), 12, TEXT_SECONDARY, false);
+        footer.addView(versionView);
+        TextView dot = text("  ·  ", 12, TEXT_SECONDARY, false);
+        footer.addView(dot);
+        TextView checkUpdates = text("Check for updates", 12, ACCENT, true);
+        checkUpdates.setPadding(dp(6), dp(8), dp(6), dp(8));
+        checkUpdates.setOnClickListener(v -> checkForUpdates(true));
+        footer.addView(checkUpdates);
+        root.addView(footer);
 
         setContentView(scroll);
     }
 
-    private View spacer(int heightDp) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(heightDp)));
-        return v;
+    private TextView durationChip(String label) {
+        TextView chip = text(label, 14, TEXT, true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(10), 0, dp(10), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, dp(44), 1f);
+        chip.setLayoutParams(lp);
+        return chip;
     }
+
+    private void setChipMargins(TextView chip, boolean first, boolean last) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) chip.getLayoutParams();
+        lp.leftMargin = first ? 0 : dp(4);
+        lp.rightMargin = last ? 0 : dp(4);
+        chip.setLayoutParams(lp);
+    }
+
+    private Button primaryButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.WHITE);
+        b.setBackground(rounded(ACCENT, 14));
+        return b;
+    }
+
+    private String customDurationLabel() {
+        if (customMinutes == null) return "Custom";
+        int m = customMinutes;
+        if (m < 60) return m + "m";
+        if (m % 60 == 0) return (m / 60) + "h";
+        return m + "m";
+    }
+
+    private void refreshChips() {
+        for (int i = 0; i < durationChips.size(); i++) {
+            TextView chip = durationChips.get(i);
+            boolean isCustom = i == durationChips.size() - 1;
+            if (isCustom) chip.setText(customDurationLabel());
+            boolean selected = isCustom ? customMinutes != null : (customMinutes == null && i == selectedPreset);
+            chip.setBackground(selected
+                    ? rounded(ACCENT, 12)
+                    : roundedStroke(CHIP_BG, DIVIDER, 12));
+            chip.setTextColor(selected ? Color.WHITE : TEXT);
+        }
+    }
+
+    private void addPermissionRow(String label, Runnable onGrant) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+
+        TextView dot = text("●", 10, WARNING, false);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dotLp.rightMargin = dp(10);
+        dot.setLayoutParams(dotLp);
+        row.addView(dot);
+        permDots.add(dot);
+
+        TextView name = text(label, 14, TEXT, false);
+        name.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(name);
+
+        Button grant = new Button(this);
+        grant.setText("Grant");
+        grant.setAllCaps(false);
+        grant.setTextSize(13);
+        grant.setTextColor(ACCENT);
+        grant.setBackground(null);
+        grant.setPadding(dp(8), dp(4), dp(2), dp(4));
+        grant.setOnClickListener(v -> onGrant.run());
+        permButtons.add(grant);
+        row.addView(grant);
+
+        permissionsCard.addView(row);
+    }
+
+    // ------------------------------------------------------------ app list
 
     private void loadAppsAsync() {
         Set<String> previouslySelected = LockStore.selectedPackages(this);
@@ -250,6 +495,7 @@ public class MainActivity extends Activity {
         final Set<String> initialChecked = new HashSet<>(previouslySelected);
         selectedPkgs.clear();
         selectedPkgs.addAll(initialChecked);
+        updateAppsValue();
 
         new Thread(() -> {
             List<ResolveInfo> activities = getPackageManager().queryIntentActivities(
@@ -264,144 +510,391 @@ public class MainActivity extends Activity {
             PackageManager pm = getPackageManager();
             Collections.sort(filtered, Comparator.comparing(
                     ri -> ri.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
-
-            runOnUiThread(() -> populateApps(filtered, initialChecked));
+            runOnUiThread(() -> {
+                allApps.clear();
+                allApps.addAll(filtered);
+                updateAppsValue();
+            });
         }, "load-apps").start();
     }
 
-    private void populateApps(List<ResolveInfo> apps, Set<String> initialChecked) {
-        appsContainer.removeAllViews();
-        appCheckBoxes.clear();
+    private void updateAppsValue() {
+        if (appsValue == null) return;
+        int n = selectedPkgs.size();
+        if (n == 0) {
+            appsValue.setText("Choose apps");
+            appsValue.setTextColor(TEXT_SECONDARY);
+        } else if (n == 1) {
+            appsValue.setText("1 app selected");
+            appsValue.setTextColor(TEXT);
+        } else {
+            appsValue.setText(n + " apps selected");
+            appsValue.setTextColor(TEXT);
+        }
+    }
+
+    private void showAppPicker() {
+        if (allApps.isEmpty()) {
+            toast("Still loading apps…");
+            return;
+        }
+        final Set<String> temp = new HashSet<>(selectedPkgs);
         PackageManager pm = getPackageManager();
-        for (ResolveInfo ri : apps) {
+
+        LinearLayout panel = dialogPanel("Apps to block");
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(8), 0, dp(8), dp(4));
+
+        for (ResolveInfo ri : allApps) {
             String pkg = ri.activityInfo.packageName;
-            String appLabel = ri.loadLabel(pm).toString();
+            String label = ri.loadLabel(pm).toString();
             Drawable icon = ri.loadIcon(pm);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(4), 0, dp(4));
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            row.setBackgroundResource(selectableItemBackground());
+            row.setOnClickListener(v -> {
+                boolean now = !temp.contains(pkg);
+                if (now) temp.add(pkg); else temp.remove(pkg);
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    View child = row.getChildAt(i);
+                    if (child instanceof CheckBox) ((CheckBox) child).setChecked(now);
+                }
+            });
 
             ImageView iconView = new ImageView(this);
             iconView.setImageDrawable(icon);
-            iconView.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            iconLp.rightMargin = dp(12);
+            iconView.setLayoutParams(iconLp);
             row.addView(iconView);
 
+            TextView name = text(label, 15, TEXT, false);
+            name.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(name);
+
             CheckBox checkBox = new CheckBox(this);
-            checkBox.setText(appLabel);
-            checkBox.setTextSize(16);
-            checkBox.setChecked(initialChecked.contains(pkg));
-            checkBox.setTag(pkg);
-            checkBox.setOnCheckedChangeListener((button, isChecked) -> {
-                String p = (String) button.getTag();
-                if (isChecked) {
-                    selectedPkgs.add(p);
-                } else {
-                    selectedPkgs.remove(p);
-                }
-                LockStore.saveSelection(this, selectedPkgs);
-            });
-            appCheckBoxes.add(checkBox);
+            checkBox.setChecked(temp.contains(pkg));
+            checkBox.setClickable(false);
+            checkBox.setFocusable(false);
             row.addView(checkBox);
-            appsContainer.addView(row);
+
+            list.addView(row);
         }
-        refreshStatus();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        // 50dp rows → 400dp shows exactly eight rows, so the list never ends
+        // with a half-clipped app name.
+        int listHeight = Math.min(dp(400),
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.56f));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, listHeight));
+        panel.addView(scroll);
+        panel.addView(dialogDivider());
+
+        LinearLayout buttons = dialogButtons();
+        TextView cancel = dialogTextButton("Cancel", TEXT_SECONDARY, false);
+        TextView done = dialogTextButton("Done", ACCENT, true);
+        buttons.addView(cancel);
+        buttons.addView(done);
+        panel.addView(buttons);
+
+        Dialog dialog = new Dialog(this);
+        showRoundedDialog(dialog, panel);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        done.setOnClickListener(v -> {
+            selectedPkgs.clear();
+            selectedPkgs.addAll(temp);
+            LockStore.saveSelection(this, selectedPkgs);
+            updateAppsValue();
+            dialog.dismiss();
+        });
     }
 
-    // ------------------------------------------------------------- actions
+    // -------------------------------------------------------------- actions
 
     private long chosenDurationMs() {
-        String custom = customMinutesView.getText() == null
-                ? "" : customMinutesView.getText().toString().trim();
-        long minutes;
-        if (!custom.isEmpty()) {
-            try {
-                minutes = Long.parseLong(custom);
-            } catch (NumberFormatException e) {
-                return -1;
-            }
-        } else {
-            int idx = Math.max(0, durationSpinner.getSelectedItemPosition());
-            minutes = PRESET_MINUTES[idx];
-        }
+        long minutes = customMinutes != null ? customMinutes : PRESET_MINUTES[selectedPreset];
         if (minutes <= 0) return -1;
         return minutes * 60_000L;
     }
 
+    /** After process death/reinstall, show the duration of the running lock. */
+    private void applyDurationFromActiveLock() {
+        long started = LockStore.startedAt(this);
+        long unlockAt = LockStore.unlockAt(this);
+        if (started <= 0L || unlockAt <= started) return;
+        int minutes = Math.max(1, Math.round((unlockAt - started) / 60_000f));
+        for (int i = 0; i < PRESET_MINUTES.length; i++) {
+            if (PRESET_MINUTES[i] == minutes) {
+                customMinutes = null;
+                selectedPreset = i;
+                refreshChips();
+                return;
+            }
+        }
+        customMinutes = minutes;
+        refreshChips();
+    }
+
+    private void showCustomDurationDialog() {
+        LinearLayout panel = dialogPanel("Custom duration");
+
+        EditText input = new EditText(this);
+        input.setHint("Minutes");
+        input.setTextSize(16);
+        input.setTextColor(TEXT);
+        input.setHintTextColor(TEXT_SECONDARY);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setBackground(roundedStroke(CHIP_BG, DIVIDER, 12));
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        if (customMinutes != null) input.setText(String.valueOf(customMinutes));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inputLp.leftMargin = dp(24);
+        inputLp.rightMargin = dp(24);
+        inputLp.bottomMargin = dp(6);
+        panel.addView(input, inputLp);
+
+        panel.addView(dialogDivider());
+        LinearLayout buttons = dialogButtons();
+        TextView cancel = dialogTextButton("Cancel", TEXT_SECONDARY, false);
+        TextView set = dialogTextButton("Set", ACCENT, true);
+        buttons.addView(cancel);
+        buttons.addView(set);
+        panel.addView(buttons);
+
+        Dialog dialog = new Dialog(this);
+        showRoundedDialog(dialog, panel);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        set.setOnClickListener(v -> {
+            String raw = input.getText().toString().trim();
+            int minutes;
+            try {
+                minutes = Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                toast("Enter minutes");
+                return;
+            }
+            if (minutes < 1 || minutes > 1440) {
+                toast("1 to 1440 minutes");
+                return;
+            }
+            customMinutes = minutes;
+            refreshChips();
+            dialog.dismiss();
+        });
+        input.requestFocus();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+    }
+
+    // ------------------------------------------------------------- dialogs
+
+    private LinearLayout dialogPanel(String title) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(rounded(SURFACE, 20));
+        panel.setPadding(0, dp(22), 0, 0);
+        TextView titleView = text(title, 20, TEXT, true);
+        titleView.setPadding(dp(24), 0, dp(24), dp(14));
+        panel.addView(titleView);
+        return panel;
+    }
+
+    private LinearLayout dialogButtons() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(4), dp(12), dp(6));
+        return row;
+    }
+
+    private TextView dialogTextButton(String label, int color, boolean bold) {
+        TextView button = text(label, 14, color, bold);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(16), dp(12), dp(16), dp(12));
+        button.setBackgroundResource(selectableItemBackgroundBorderless());
+        return button;
+    }
+
+    private View dialogDivider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(DIVIDER);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        return divider;
+    }
+
+    private void showMessageDialog(String title, String message,
+                                   String positiveLabel, int positiveColor,
+                                   String negativeLabel, Runnable onPositive) {
+        LinearLayout panel = dialogPanel(title);
+
+        TextView body = text(message, 14, TEXT_SECONDARY, false);
+        body.setLineSpacing(dp(3), 1f);
+        body.setPadding(dp(24), 0, dp(24), dp(18));
+        panel.addView(body);
+        panel.addView(dialogDivider());
+
+        LinearLayout buttons = dialogButtons();
+        TextView negative = dialogTextButton(negativeLabel, TEXT_SECONDARY, false);
+        TextView positive = dialogTextButton(positiveLabel, positiveColor, true);
+        buttons.addView(negative);
+        buttons.addView(positive);
+        panel.addView(buttons);
+
+        Dialog dialog = new Dialog(this);
+        showRoundedDialog(dialog, panel);
+        negative.setOnClickListener(v -> dialog.dismiss());
+        positive.setOnClickListener(v -> {
+            dialog.dismiss();
+            onPositive.run();
+        });
+    }
+
+    private Dialog showProgressDialog(String title, String message) {
+        LinearLayout panel = dialogPanel(title);
+
+        TextView body = text(message, 14, TEXT_SECONDARY, false);
+        body.setPadding(dp(24), 0, dp(24), dp(12));
+        panel.addView(body);
+
+        ProgressBar bar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.getIndeterminateDrawable().setTint(ACCENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(4));
+        lp.leftMargin = dp(24);
+        lp.rightMargin = dp(24);
+        lp.bottomMargin = dp(24);
+        panel.addView(bar, lp);
+
+        Dialog dialog = new Dialog(this);
+        showRoundedDialog(dialog, panel);
+        dialog.setCancelable(false);
+        return dialog;
+    }
+
+    private void showRoundedDialog(Dialog dialog, View panel) {
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(panel);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setDimAmount(0.45f);
+        int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.92f);
+        window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    private int selectableItemBackground() {
+        android.util.TypedValue value = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, value, true);
+        return value.resourceId;
+    }
+
+    private int selectableItemBackgroundBorderless() {
+        android.util.TypedValue value = new android.util.TypedValue();
+        getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, value, true);
+        return value.resourceId;
+    }
+
     private void startLock() {
         if (LockStore.isLocked(this)) {
-            toast("Already locked — stop the current lock first");
+            toast("Already locked");
             return;
         }
         if (selectedPkgs.isEmpty()) {
-            toast("Tick at least one app to block");
+            showAppPicker();
             return;
         }
         long durationMs = chosenDurationMs();
         if (durationMs <= 0) {
-            toast("Enter a valid duration in minutes");
+            toast("Choose a duration");
             return;
         }
         if (!hasUsageAccess()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Usage Access needed")
-                    .setMessage("LuckLock uses Usage Access to see which app is in front. "
-                            + "Grant it, then come back and tap Start Lock again.")
-                    .setPositiveButton("Open Settings", (d, w) ->
-                            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)))
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            permissionDialog("Usage Access is required",
+                    "LuckLock needs it to see which app is open.",
+                    new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
             return;
         }
         if (!AlarmScheduler.canScheduleExact(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Exact Alarms needed")
-                    .setMessage("Android requires permission to schedule the exact "
-                            + "unlock time. Grant it, then tap Start Lock again. "
-                            + "Without it the lock could not end on time after a restart.")
-                    .setPositiveButton("Open Settings", (d, w) -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-                                    .setData(Uri.parse("package:" + getPackageName())));
-                        }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            permissionDialog("Exact Alarms are required",
+                    "So the lock ends on time, even after a restart.",
+                    exactAlarmIntent());
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            permissionDialog("Display over apps is required",
+                    "So the shield can cover a blocked app.",
+                    new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                            .setData(Uri.parse("package:" + getPackageName())));
             return;
         }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             requestNotificationPermissionIfNeeded();
-            toast("Allow notifications, then tap Start Lock again");
+            toast("Allow notifications, then tap Start lock again");
             return;
         }
 
-        boolean beast = strictCheckBox.isChecked();
         long unlockAt = LockStore.startLock(this, durationMs,
-                new HashSet<>(selectedPkgs), beast);
+                new HashSet<>(selectedPkgs), strictSwitch.isChecked());
         AlarmScheduler.scheduleUnlock(this, unlockAt);
         MonitoringStarter.start(this);
-
-        String when = DateFormat.getTimeInstance().format(new Date(unlockAt));
-        toast("Locked until " + when + " (" + selectedPkgs.size() + " app(s))");
+        toast("Locked until " + DateFormat.getTimeInstance(
+                DateFormat.SHORT).format(new Date(unlockAt)));
         refreshStatus();
     }
 
-    private void stopLock() {
-        if (!LockStore.isLocked(this)) {
-            toast("No active lock");
+    private Intent exactAlarmIntent() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .setData(Uri.parse("package:" + getPackageName()));
+        }
+        return new Intent(Settings.ACTION_SETTINGS);
+    }
+
+    private void permissionDialog(String title, String message, Intent settingsIntent) {
+        showMessageDialog(title, message, "Open settings", ACCENT, "Cancel",
+                () -> startActivity(settingsIntent));
+    }
+
+    private void confirmEndLock() {
+        if (!LockStore.isLocked(this)) return;
+        if (LockStore.isBeastMode(this)) {
+            toast("Strict mode is on");
             return;
         }
+        showMessageDialog("End lock early?",
+                "Your blocked apps will be available again right away.",
+                "End lock", DANGER, "Keep lock", this::stopLock);
+    }
+
+    private void stopLock() {
+        if (!LockStore.isLocked(this)) return;
         if (LockStore.isBeastMode(this)) {
-            toast("Strict mode is on — the lock cannot be stopped early");
+            toast("Strict mode is on");
             return;
         }
         LockStore.clear(this);
         AlarmScheduler.cancelUnlock(this);
         MonitoringStarter.stop(this);
-        toast("Lock ended");
         refreshStatus();
     }
 
@@ -412,43 +905,64 @@ public class MainActivity extends Activity {
         boolean locked = LockStore.isLocked(this);
         if (locked) {
             long remaining = LockStore.unlockAt(this) - System.currentTimeMillis();
-            String when = DateFormat.getTimeInstance().format(new Date(LockStore.unlockAt(this)));
-            boolean beast = LockStore.isBeastMode(this);
-            statusView.setText("🔒 Locked for " + LockStore.formatRemaining(remaining)
-                    + " more (until " + when + ")"
-                    + (beast ? " — strict mode" : ""));
+            String when = DateFormat.getTimeInstance(
+                    DateFormat.SHORT).format(new Date(LockStore.unlockAt(this)));
+            statusView.setText(LockStore.formatRemaining(remaining) + " left");
+            statusView.setTextColor(ACCENT);
+            String sub = "until " + when;
+            if (LockStore.isBeastMode(this)) sub += "  ·  Strict";
+            statusSubView.setText(sub);
+            statusSubView.setVisibility(View.VISIBLE);
         } else {
-            // A stored but expired deadline may linger if no receiver ran:
-            // the service/alarm clean it, but reflect reality here.
             if (LockStore.unlockAt(this) > 0L) {
                 LockStore.clear(this);
                 AlarmScheduler.cancelUnlock(this);
             }
-            statusView.setText("No active lock. Pick apps + duration, then Start Lock.");
+            statusView.setText("No active lock");
+            statusView.setTextColor(TEXT);
+            statusSubView.setVisibility(View.GONE);
         }
-        startButton.setEnabled(!locked);
-        stopButton.setEnabled(locked && !LockStore.isBeastMode(this));
-        strictCheckBox.setEnabled(!locked);
-        durationSpinner.setEnabled(!locked);
-        customMinutesView.setEnabled(!locked);
-        for (CheckBox cb : appCheckBoxes) {
-            cb.setEnabled(!locked);
+        startButton.setVisibility(locked ? View.GONE : View.VISIBLE);
+        stopButton.setVisibility(locked && !LockStore.isBeastMode(this)
+                ? View.VISIBLE : View.GONE);
+        strictSwitch.setEnabled(!locked);
+        strictSwitch.setAlpha(locked ? 0.5f : 1f);
+        for (TextView chip : durationChips) {
+            chip.setEnabled(!locked);
+            chip.setAlpha(locked ? 0.6f : 1f);
         }
+        appsChevron.setVisibility(locked ? View.GONE : View.VISIBLE);
+        refreshChips();
     }
 
     private void refreshPermissions() {
-        permUsageView.setText("Usage Access: " + (hasUsageAccess() ? "✓ granted" : "✗ NOT granted"));
-        permExactView.setText("Exact Alarms: "
-                + (AlarmScheduler.canScheduleExact(this) ? "✓ granted" : "✗ NOT granted"));
-        if (Build.VERSION.SDK_INT >= 33) {
-            boolean granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                    == PackageManager.PERMISSION_GRANTED;
-            permNotifView.setText("Notifications: " + (granted ? "✓ granted" : "✗ NOT granted"));
-        } else {
-            permNotifView.setText("Notifications: ✓ granted (Android < 13)");
+        boolean[] granted = permissionStates();
+        boolean allGranted = true;
+        for (int i = 0; i < permDots.size(); i++) {
+            boolean g = i < granted.length && granted[i];
+            if (!g) allGranted = false;
+            permDots.get(i).setTextColor(g ? SUCCESS : WARNING);
+            permButtons.get(i).setVisibility(g ? View.GONE : View.VISIBLE);
         }
-        permBatteryView.setText("Battery optimisation: "
-                + (isIgnoringBatteryOptimizations() ? "✓ exempt" : "✗ NOT exempt (recommended)"));
+        if (permissionsCard != null) {
+            permissionsCard.setVisibility(allGranted ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /** Order: usage, exact, overlay, notifications (API 33+ only), battery. */
+    private boolean[] permissionStates() {
+        List<Boolean> states = new ArrayList<>();
+        states.add(hasUsageAccess());
+        states.add(AlarmScheduler.canScheduleExact(this));
+        states.add(Settings.canDrawOverlays(this));
+        if (Build.VERSION.SDK_INT >= 33) {
+            states.add(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED);
+        }
+        states.add(isIgnoringBatteryOptimizations());
+        boolean[] out = new boolean[states.size()];
+        for (int i = 0; i < states.size(); i++) out[i] = states.get(i);
+        return out;
     }
 
     private boolean hasUsageAccess() {
@@ -485,18 +999,18 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------- updates
 
-    /** @param manual true when tapped by the user (show result toasts/dialogs even if just prompted). */
     private void checkForUpdates(boolean manual) {
-        if (updateStatusView != null) {
-            updateStatusView.setText("Checking GitHub for updates…");
+        if (manual && updateStatusView != null) {
+            updateStatusView.setText("Checking for updates…");
+            updateStatusView.setVisibility(View.VISIBLE);
         }
         new Thread(() -> UpdateChecker.checkForUpdate(this, new UpdateChecker.Callback() {
             @Override
             public void onUpdateAvailable(UpdateChecker.UpdateInfo info) {
                 runOnUiThread(() -> {
                     if (updateStatusView != null) {
-                        updateStatusView.setText("Update available: " + info.tag
-                                + " (you have " + UpdateChecker.currentVersionName(MainActivity.this) + ")");
+                        updateStatusView.setText("Update available");
+                        updateStatusView.setVisibility(View.VISIBLE);
                     }
                     if (!updatePrompted || manual) {
                         updatePrompted = true;
@@ -509,9 +1023,8 @@ public class MainActivity extends Activity {
             public void onUpToDate() {
                 runOnUiThread(() -> {
                     if (updateStatusView != null) {
-                        updateStatusView.setText("Version "
-                                + UpdateChecker.currentVersionName(MainActivity.this)
-                                + " — you're up to date.");
+                        updateStatusView.setText("");
+                        updateStatusView.setVisibility(View.GONE);
                     }
                     if (manual) toast("You're up to date");
                 });
@@ -521,10 +1034,10 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 runOnUiThread(() -> {
                     if (updateStatusView != null) {
-                        updateStatusView.setText("Update check failed (offline?). "
-                                + "Tap \"Check for updates\" to retry.");
+                        updateStatusView.setText("");
+                        updateStatusView.setVisibility(View.GONE);
                     }
-                    if (manual) toast("Update check failed: " + message);
+                    if (manual) toast("Update check failed");
                 });
             }
         }), "check-update").start();
@@ -532,21 +1045,16 @@ public class MainActivity extends Activity {
 
     private void showUpdateDialog(UpdateChecker.UpdateInfo info) {
         if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this)
-                .setTitle("LuckLock " + info.tag + " is available")
-                .setMessage("A newer version was published on GitHub. "
-                        + "Download and install it now? Your lock settings are kept.")
-                .setPositiveButton("Download & install", (d, w) -> downloadAndInstall(info))
-                .setNegativeButton("Later", null)
-                .show();
+        showMessageDialog("Update available",
+                "LuckLock " + info.tag + " is ready to install. "
+                        + "Your settings and active lock are kept.",
+                "Download & install", ACCENT, "Later",
+                () -> downloadAndInstall(info));
     }
 
     private void downloadAndInstall(UpdateChecker.UpdateInfo info) {
-        AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle("Downloading update…")
-                .setMessage(info.tag + " — this takes a few seconds.")
-                .setCancelable(false)
-                .show();
+        Dialog progress = showProgressDialog("Downloading update",
+                "This takes a few seconds.");
         new Thread(() -> {
             try {
                 java.io.File apk = UpdateChecker.downloadApk(this, info);
@@ -557,9 +1065,10 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     progress.dismiss();
-                    toast("Download failed: " + e.getMessage());
+                    toast("Download failed");
                     if (updateStatusView != null) {
-                        updateStatusView.setText("Update download failed. Tap \"Check for updates\" to retry.");
+                        updateStatusView.setText("");
+                        updateStatusView.setVisibility(View.GONE);
                     }
                 });
             }
@@ -568,22 +1077,17 @@ public class MainActivity extends Activity {
 
     private void installDownloadedApk(java.io.File apk) {
         if (!UpdateInstaller.canRequestInstalls(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Allow installs")
-                    .setMessage("Android requires you to allow this app to install updates. "
-                            + "Grant it, then tap Download & install again.")
-                    .setPositiveButton("Open Settings", (d, w) ->
-                            startActivity(UpdateInstaller.unknownSourcesSettingsIntent(this)))
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            showMessageDialog("Allow installs",
+                    "Android needs your permission to install updates. "
+                            + "Grant it, then check for updates again.",
+                    "Open settings", ACCENT, "Cancel",
+                    () -> startActivity(
+                            UpdateInstaller.unknownSourcesSettingsIntent(this)));
             return;
         }
-        boolean started = UpdateInstaller.install(this, apk);
-        if (started) {
-            toast("Confirm the install in the system dialog");
-        } else {
-            toast("Install failed — try the manual Check for updates flow again");
-        }
+        toast(UpdateInstaller.install(this, apk)
+                ? "Confirm the install"
+                : "Install failed");
     }
 
     private void toast(String message) {

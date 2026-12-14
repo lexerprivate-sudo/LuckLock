@@ -103,18 +103,24 @@ public class MonitoringService extends Service {
                     long now = System.currentTimeMillis();
                     UsageEvents events = usm.queryEvents(now - 10_000L, now);
                     UsageEvents.Event event = new UsageEvents.Event();
+                    String foreground = null;
                     while (events.hasNextEvent()) {
                         events.getNextEvent(event);
                         if (event.getEventType() == EVENT_RESUMED) {
                             String pkg = event.getPackageName();
-                            if (pkg != null
-                                    && blocked.contains(pkg)
-                                    && !homePkgs.contains(pkg)
-                                    && !getPackageName().equals(pkg)) {
-                                launchShield(pkg);
-                                break;
+                            // System UI overlays (shade, keyguard) don't truly
+                            // replace the app underneath; ignore them and keep
+                            // the last real app as the foreground candidate.
+                            if (pkg != null && !"com.android.systemui".equals(pkg)) {
+                                foreground = pkg;
                             }
                         }
+                    }
+                    if (foreground != null
+                            && blocked.contains(foreground)
+                            && !homePkgs.contains(foreground)
+                            && !getPackageName().equals(foreground)) {
+                        launchShield(foreground);
                     }
                 }
                 Thread.sleep(POLL_MS);

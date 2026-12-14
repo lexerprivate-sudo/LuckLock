@@ -11,6 +11,9 @@ import android.widget.TextView;
 
 import android.app.Activity;
 
+import java.text.DateFormat;
+import java.util.Date;
+
 /**
  * Shield shown over a blocked app.
  *  - Back goes HOME (never into the blocked app underneath).
@@ -36,7 +39,7 @@ public class BlockedActivity extends Activity {
                 expireAndFinish();
                 return;
             }
-            countdownView.setText("Unlocks in " + LockStore.formatRemaining(remaining));
+            countdownView.setText(LockStore.formatRemaining(remaining));
             handler.postDelayed(this, 500L);
         }
     };
@@ -48,6 +51,12 @@ public class BlockedActivity extends Activity {
 
         TextView title = findViewById(R.id.blockedTitle);
         countdownView = findViewById(R.id.blockedCountdown);
+        TextView untilView = findViewById(R.id.blockedUntil);
+        long unlockAt = LockStore.unlockAt(this);
+        if (unlockAt > 0L) {
+            untilView.setText("until " + DateFormat.getTimeInstance(
+                    DateFormat.SHORT).format(new Date(unlockAt)));
+        }
         Button goHome = findViewById(R.id.blockedGoHome);
         Button giveUp = findViewById(R.id.blockedGiveUp);
         TextView beastNote = findViewById(R.id.blockedBeastNote);
@@ -61,6 +70,8 @@ public class BlockedActivity extends Activity {
             } catch (PackageManager.NameNotFoundException ignored) {
             }
             title.setText(label + " is blocked");
+        } else {
+            title.setText("App blocked");
         }
 
         boolean beast = LockStore.isBeastMode(this);

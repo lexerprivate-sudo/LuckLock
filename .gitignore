@@ -14,3 +14,9 @@ keystore.properties
 
 # Prebuilt APKs are published via GitHub Releases, not committed.
 *.apk
+
+# Local build logs, emulator screenshots and dev helper scripts.
+build-*.log
+screenshots/
+screenshots-*.png
+tools/

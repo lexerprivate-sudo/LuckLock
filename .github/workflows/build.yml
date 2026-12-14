@@ -1,6 +1,6 @@
 name: Build LuckLock
 
-# Push to main: build + lint (debug APK as workflow artifact).
+# Manual run: build + lint (debug APK as workflow artifact).
 # Push a tag vX.Y.Z: build the signed RELEASE apk (same keystore every time,
 # stored encrypted in GitHub Secrets) and publish it as a GitHub Release.
 # Phones with LuckLock installed check /releases/latest on launch and
@@ -10,11 +10,11 @@ name: Build LuckLock
 #   1. Bump versionCode + versionName in app/build.gradle.kts
 #   2. git commit, then:  git tag v1.0.1 && git push origin v1.0.1
 
+# One release = ONE tag push = ONE workflow run (no branch-push runs).
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
+  workflow_dispatch:
 
 # The release step creates a GitHub Release, which needs write access.
 permissions:
