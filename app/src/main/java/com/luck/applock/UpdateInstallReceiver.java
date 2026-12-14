@@ -25,6 +25,12 @@ public class UpdateInstallReceiver extends BroadcastReceiver {
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(confirm);
+                } else {
+                    // Should never happen with the mutable callback in
+                    // UpdateInstaller, but never fail silently.
+                    Toast.makeText(context,
+                            "Install prompt unavailable — try again",
+                            Toast.LENGTH_LONG).show();
                 }
                 break;
             }

@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -47,6 +48,7 @@ public final class UpdateInstaller {
         try {
             sessionId = installer.createSession(params);
         } catch (Exception e) {
+            Log.w("LuckLock", "Could not create install session", e);
             return false;
         }
         boolean success = false;
@@ -62,12 +64,21 @@ public final class UpdateInstaller {
             }
             Intent callback = new Intent(context, UpdateInstallReceiver.class)
                     .setAction(ACTION_INSTALL_RESULT);
+            // The package installer attaches the confirmation activity to this
+            // callback as EXTRA_INTENT. That only works with a MUTABLE pending
+            // intent on API 31+; an immutable one silently drops the extras
+            // and the install prompt never opens. The intent is explicit, so
+            // mutable is safe (and required by Android 14 for mutable ones).
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                flags |= PendingIntent.FLAG_MUTABLE;
+            }
             PendingIntent pending = PendingIntent.getBroadcast(
-                    context, 0, callback,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    context, 0, callback, flags);
             session.commit(pending.getIntentSender());
             success = true;
         } catch (Exception e) {
+            Log.w("LuckLock", "Install session failed", e);
             try {
                 installer.abandonSession(sessionId);
             } catch (Exception ignored) {
@@ -76,9 +87,4 @@ public final class UpdateInstaller {
         }
         return success;
     }
-
-    // Build.VERSION reference kept for future API-gated tweaks; PackageInstaller
-    // sessions exist since API 21, our minSdk is 26.
-    @SuppressWarnings("unused")
-    private static final int MIN_SDK_FOR_SESSIONS = Build.VERSION_CODES.LOLLIPOP;
 }
