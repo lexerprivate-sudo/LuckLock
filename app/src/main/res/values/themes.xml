@@ -13,4 +13,17 @@
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+
+    <!-- Kid Space active home: transparent window over the system
+         wallpaper, like shipped launchers (Pixel/Niagara windows are
+         transparent and let the wallpaper show through). The setup
+         screen keeps its own opaque layout background, so only the
+         active home face is transparent. -->
+    <style name="Theme.KidSpaceHome" parent="Theme.LuckLock">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>

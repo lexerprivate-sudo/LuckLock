@@ -140,6 +140,12 @@ public class MonitoringService extends Service {
                 Set<String> blocked = locked
                         ? LockStore.blockedPackages(this)
                         : new HashSet<>();
+                if (locked) {
+                    // Undeletable while locked: Settings/installer/Play
+                    // Store windows shield too (UsageStats fallback for
+                    // the accessibility guard in LuckAccessibilityService).
+                    blocked.addAll(LuckAccessibilityService.guardedPackages());
+                }
                 if (!blocked.isEmpty() || kidSpace) {
                     long now = System.currentTimeMillis();
                     // First pass after (re)start uses a wide window so a
@@ -177,7 +183,9 @@ public class MonitoringService extends Service {
                     if (foreground != null
                             && !getPackageName().equals(foreground)) {
                         if (locked && blocked.contains(foreground)
-                                && !homePkgs.contains(foreground)) {
+                                && (!homePkgs.contains(foreground)
+                                || LuckAccessibilityService.guardedPackages()
+                                .contains(foreground))) {
                             launchShield(foreground);
                             stablePolls = 0;
                         } else if (kidSpace

@@ -23,6 +23,27 @@ import java.util.Set;
  */
 public class LuckAccessibilityService extends AccessibilityService {
 
+    /**
+     * Packages that can remove or neuter LuckLock itself (Settings app-info
+     * incl. Uninstall/Force-stop/Clear-data, the package installer, and the
+     * Play Store uninstall flow). While a timed lock or Kid Space is
+     * active these are always treated as blocked, so the app cannot be
+     * deleted or disabled from the phone mid-lock. (Truly undeletable
+     * would require Device Owner provisioning, which a sideloaded app
+     * cannot do silently; this closes every in-device removal path.)
+     */
+    private static final Set<String> GUARDED_PACKAGES = new HashSet<>(java.util.Arrays.asList(
+            "com.android.settings",
+            "com.google.android.settings",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.vending"
+    ));
+
+    public static java.util.Set<String> guardedPackages() {
+        return GUARDED_PACKAGES;
+    }
+
     private Set<String> homePkgs = new HashSet<>();
 
     @Override
@@ -53,12 +74,17 @@ public class LuckAccessibilityService extends AccessibilityService {
         }
 
         if (pkg.equals(getPackageName())
-                || "com.android.systemui".equals(pkg)
-                || homePkgs.contains(pkg)) {
+                || "com.android.systemui".equals(pkg)) {
             return;
         }
         if (!LockStore.isLocked(this)) return;
-        if (!LockStore.blockedPackages(this).contains(pkg)) return;
+        // Guarded packages (Settings/installers) shield even though
+        // com.android.settings also owns FallbackHome and thus sits in
+        // homePkgs — the home-package exclusion must not let Settings
+        // through while locked (uninstall/disable path).
+        boolean guarded = GUARDED_PACKAGES.contains(pkg);
+        if (!guarded && homePkgs.contains(pkg)) return;
+        if (!guarded && !LockStore.blockedPackages(this).contains(pkg)) return;
 
         // Keep the poller alive as the fallback even when this service is
         // handling the current event. start() is a no-op while it is running.

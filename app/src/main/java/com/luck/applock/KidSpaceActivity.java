@@ -107,6 +107,7 @@ public class KidSpaceActivity extends Activity {
     private boolean active;
     private boolean barsVisibleForDialog;
     private boolean pendingStart;
+    private int pendingStartRetries;
 
     public static boolean isVisible() {
         return sVisible;
@@ -115,6 +116,11 @@ public class KidSpaceActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Real-launcher wallpaper layer: without FLAG_SHOW_WALLPAPER the
+        // system draws black behind our transparent window (shipped
+        // launchers set this in onCreate). Setup keeps its opaque layout.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        getWindow().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
         registerBackCallback();
         active = KidStore.isActive(this);
         if (active) {
@@ -477,6 +483,14 @@ public class KidSpaceActivity extends Activity {
             return;
         }
         if (!isDefaultHome()) {
+            // Arm the resume/result retry: the role result (or the HOME
+            // launch the system fires on grant) can arrive before
+            // isDefaultHome() sees the new holder — without this the first
+            // Start tap appears to do nothing and a second tap is needed.
+            // Persisted too: the grant launches a fresh HOME-task instance
+            // (handleInactiveHomeLaunch reads it there).
+            pendingStart = true;
+            KidStore.markPendingStart(this);
             requestHomeRole();
             return;
         }
@@ -488,6 +502,7 @@ public class KidSpaceActivity extends Activity {
             toast("Set LuckLock as Home first");
             return;
         }
+        KidStore.clearPendingStart(this);
         KidStore.setEverActive(this, true);
         KidStore.setActive(this, true);
         active = true;
@@ -498,6 +513,7 @@ public class KidSpaceActivity extends Activity {
     }
 
     private void exitKidSpace() {
+        KidStore.clearPendingStart(this);
         KidStore.setActive(this, false);
         active = false;
         sVisible = false;
@@ -649,7 +665,8 @@ public class KidSpaceActivity extends Activity {
             }
             if (initials.size() > 1) {
                 for (char initial : initials) {
-                    TextView letter = text(String.valueOf(initial), 11, TEXT_SECONDARY, true);
+                    TextView letter = text(String.valueOf(initial), 11, Color.WHITE, true);
+                    letter.setShadowLayer(5f, 0f, 1.5f, 0x99000000);
                     letter.setGravity(Gravity.CENTER);
                     letter.setMinimumHeight(dp(26));
                     letter.setContentDescription("Apps starting with " + initial);
@@ -715,7 +732,8 @@ public class KidSpaceActivity extends Activity {
         icon.setImageDrawable(app.icon);
         row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        TextView label = text(app.label, 17, TEXT, false);
+        TextView label = text(app.label, 17, Color.WHITE, false);
+        label.setShadowLayer(6f, 0f, 2f, 0x99000000);
         label.setMaxLines(1);
         label.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
@@ -947,12 +965,34 @@ public class KidSpaceActivity extends Activity {
         }
     }
 
+    /** Re-check the HOME role a few times after grant (OEM lag varies). */
+    private void retryPendingStart() {
+        if (KidStore.isActive(this) || !pendingStart) return;
+        if (isDefaultHome()) {
+            pendingStartRetries = 0;
+            activateKidSpace();
+            return;
+        }
+        if (++pendingStartRetries < 6) {
+            handler.postDelayed(this::retryPendingStart, 1000L);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_HOME_ROLE || requestCode == REQ_HOME_SETTINGS) {
-            if (isDefaultHome()) activateKidSpace();
-            else toast("Set LuckLock as Home to use Kid Space");
+            if (isDefaultHome()) {
+                activateKidSpace();
+            } else {
+                // Role holder state can lag the result on some OEMs: keep
+                // retrying for a few seconds (onResume also re-checks via
+                // pendingStart, and the fresh HOME-task instance checks
+                // the persisted pending start).
+                pendingStart = true;
+                KidStore.markPendingStart(this);
+                handler.postDelayed(this::retryPendingStart, 800L);
+            }
         } else if (requestCode == REQ_DEVICE_CREDENTIAL) {
             if (resultCode == RESULT_OK) {
                 handler.post(this::exitKidSpace);
@@ -1056,16 +1096,27 @@ public class KidSpaceActivity extends Activity {
      * bouncing to the old launcher (which would lose the pending start).
      */
     private boolean handleInactiveHomeLaunch() {
-        if (KidStore.wasEverActive(this)) {
-            return forwardToPreviousHome();
-        }
-        if (KidStore.hasPin(this)
+        boolean setupComplete = KidStore.hasPin(this)
                 && !KidStore.apps(this).isEmpty()
-                && isDefaultHome()) {
+                && isDefaultHome();
+        if (!KidStore.wasEverActive(this)) {
+            if (setupComplete) {
+                activateKidSpace();
+                return true;
+            }
+            return false;
+        }
+        // Previously activated+exited: HOME belongs to the previous
+        // launcher — UNLESS the parent just tapped Start and is granting
+        // the HOME role right now (persisted pending start). Without this,
+        // the fresh HOME-task instance created by the grant forwards to
+        // the stock launcher and the first Start tap appears to do
+        // nothing (second tap then works).
+        if (setupComplete && KidStore.hasRecentPendingStart(this, 120_000L)) {
             activateKidSpace();
             return true;
         }
-        return false;
+        return forwardToPreviousHome();
     }
 
     private boolean forwardToPreviousHome() {

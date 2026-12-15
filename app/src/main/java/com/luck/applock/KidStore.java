@@ -29,6 +29,7 @@ public final class KidStore {
     private static final String KEY_PIN_LOCK_UNTIL = "pin_lock_until";
     private static final String KEY_PREVIOUS_HOME = "previous_home";
     private static final String KEY_EVER_ACTIVE = "ever_active";
+    private static final String KEY_PENDING_START_AT = "pending_start_at";
 
     private static final int MAX_PIN_FAILS = 5;
     private static final long PIN_LOCK_MS = 30_000L;
@@ -60,6 +61,29 @@ public final class KidStore {
 
     public static void setEverActive(Context context, boolean value) {
         prefs(context).edit().putBoolean(KEY_EVER_ACTIVE, value).apply();
+    }
+
+    /**
+     * When the parent last tapped Start and we entered the HOME-role flow.
+     * Persisted (not just an activity field) because the grant makes the
+     * system launch a NEW KidSpaceActivity instance for the HOME intent
+     * while the setup instance waits for the result — the fresh instance
+     * must know a start is in flight instead of forwarding to the
+     * previous launcher. Cleared on activation/exit.
+     */
+    public static void markPendingStart(Context context) {
+        prefs(context).edit()
+                .putLong(KEY_PENDING_START_AT, System.currentTimeMillis())
+                .commit();
+    }
+
+    public static void clearPendingStart(Context context) {
+        prefs(context).edit().remove(KEY_PENDING_START_AT).apply();
+    }
+
+    public static boolean hasRecentPendingStart(Context context, long windowMs) {
+        long at = prefs(context).getLong(KEY_PENDING_START_AT, 0L);
+        return at > 0L && System.currentTimeMillis() - at < windowMs;
     }
 
     public static Set<String> apps(Context context) {

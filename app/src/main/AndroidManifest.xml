@@ -92,6 +92,8 @@
             android:resumeWhilePausing="true"
             android:stateNotNeeded="true"
             android:taskAffinity=""
+            android:theme="@style/Theme.KidSpaceHome"
+            android:windowDisablePreview="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
