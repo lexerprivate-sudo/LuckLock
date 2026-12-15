@@ -561,9 +561,22 @@ public class MainActivity extends Activity {
             PackageManager pm = getPackageManager();
             Collections.sort(filtered, Comparator.comparing(
                     ri -> ri.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
+            // One row per package: queryIntentActivities can return several
+            // launcher activities/aliases for the same app (e.g. Search +
+            // VoiceSearch). Duplicate rows share one selection entry, so
+            // tapping the second copy toggles the app back OFF while the
+            // first row still shows checked — reads as a duplicate that
+            // needs to be clicked again.
+            java.util.Set<String> seenPkgs = new HashSet<>();
+            List<ResolveInfo> deduped = new ArrayList<>();
+            for (ResolveInfo ri : filtered) {
+                if (seenPkgs.add(ri.activityInfo.packageName)) {
+                    deduped.add(ri);
+                }
+            }
             runOnUiThread(() -> {
                 allApps.clear();
-                allApps.addAll(filtered);
+                allApps.addAll(deduped);
                 updateAppsValue();
             });
         }, "load-apps").start();

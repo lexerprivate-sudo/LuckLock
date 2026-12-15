@@ -47,7 +47,9 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -344,9 +346,19 @@ public class KidSpaceActivity extends Activity {
             }
             Collections.sort(filtered, Comparator.comparing(
                     ri -> ri.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
+            // One row per package (see MainActivity): multiple launcher
+            // activities/aliases for one app would toggle the same
+            // selection entry from two rows and desync the checkboxes.
+            java.util.Set<String> seenPkgs = new HashSet<>();
+            List<ResolveInfo> deduped = new ArrayList<>();
+            for (ResolveInfo ri : filtered) {
+                if (seenPkgs.add(ri.activityInfo.packageName)) {
+                    deduped.add(ri);
+                }
+            }
             runOnUiThread(() -> {
                 allApps.clear();
-                allApps.addAll(filtered);
+                allApps.addAll(deduped);
             });
         }, "kid-apps").start();
     }
@@ -568,21 +580,92 @@ public class KidSpaceActivity extends Activity {
         TextView parent = findViewById(R.id.kidParentButton);
         LinearLayout grid = findViewById(R.id.kidAppGrid);
         TextView empty = findViewById(R.id.kidEmpty);
+        EditText search = findViewById(R.id.kidSearch);
+        LinearLayout rail = findViewById(R.id.kidAlphaRail);
+        ScrollView scroll = findViewById(R.id.kidScroll);
         clockView = findViewById(R.id.kidClock);
         dateView = findViewById(R.id.kidDate);
 
         parent.setOnClickListener(v -> showParentPinDialog());
         grid.removeAllViews();
+        rail.removeAllViews();
         updateClock();
 
         List<KidApp> apps = loadKidApps();
         if (apps.isEmpty()) {
+            empty.setText("No apps chosen yet.\nOpen LuckLock and add apps to Kid Space.");
             empty.setVisibility(View.VISIBLE);
             grid.setVisibility(View.GONE);
+            search.setVisibility(View.GONE);
+            rail.setVisibility(View.GONE);
+            enterImmersive();
+            return;
+        }
+        empty.setVisibility(View.GONE);
+        grid.setVisibility(View.VISIBLE);
+        List<View> rows = addAppList(grid, apps);
+
+        // Niagara-style fast access on the allowed-apps list: a search
+        // filter when there are many apps, and a right-edge alphabet rail
+        // ("Wave Alphabet") for one-handed jumps through the list.
+        if (apps.size() > 8) {
+            search.setVisibility(View.VISIBLE);
+            search.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    String q = s == null ? ""
+                            : s.toString().trim().toLowerCase(Locale.ROOT);
+                    int visible = 0;
+                    for (int i = 0; i < apps.size(); i++) {
+                        boolean show = q.isEmpty() || apps.get(i).label
+                                .toLowerCase(Locale.ROOT).contains(q);
+                        rows.get(i).setVisibility(show ? View.VISIBLE : View.GONE);
+                        if (show) visible++;
+                    }
+                    if (visible == 0) {
+                        empty.setText("No apps match your search");
+                        empty.setVisibility(View.VISIBLE);
+                    } else {
+                        empty.setVisibility(View.GONE);
+                    }
+                }
+            });
         } else {
-            empty.setVisibility(View.GONE);
-            grid.setVisibility(View.VISIBLE);
-            addAppRows(grid, apps);
+            search.setVisibility(View.GONE);
+        }
+
+        if (apps.size() > 6) {
+            LinkedHashSet<Character> initials = new LinkedHashSet<>();
+            for (KidApp app : apps) {
+                initials.add(initialOf(app.label));
+            }
+            if (initials.size() > 1) {
+                for (char initial : initials) {
+                    TextView letter = text(String.valueOf(initial), 11, TEXT_SECONDARY, true);
+                    letter.setGravity(Gravity.CENTER);
+                    letter.setMinimumHeight(dp(26));
+                    letter.setContentDescription("Apps starting with " + initial);
+                    letter.setOnClickListener(
+                            v -> scrollToFirst(scroll, grid, rows, apps, initial));
+                    rail.addView(letter);
+                }
+                rail.setVisibility(View.VISIBLE);
+                View content = (View) grid.getParent();
+                content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
+                        dp(44), content.getPaddingBottom());
+            } else {
+                rail.setVisibility(View.GONE);
+            }
+        } else {
+            rail.setVisibility(View.GONE);
         }
         enterImmersive();
     }
@@ -607,57 +690,60 @@ public class KidSpaceActivity extends Activity {
         return apps;
     }
 
-    private void addAppRows(LinearLayout grid, List<KidApp> apps) {
-        for (int i = 0; i < apps.size(); i += 3) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setPadding(0, 0, 0, dp(10));
-            for (int j = 0; j < 3; j++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                lp.leftMargin = j == 0 ? 0 : dp(5);
-                lp.rightMargin = j == 2 ? 0 : dp(5);
-                if (i + j < apps.size()) {
-                    row.addView(appTile(apps.get(i + j)), lp);
-                } else {
-                    View spacer = new View(this);
-                    lp.height = dp(1);
-                    row.addView(spacer, lp);
-                }
-            }
+    private List<View> addAppList(LinearLayout grid, List<KidApp> apps) {
+        List<View> rows = new ArrayList<>();
+        for (KidApp app : apps) {
+            View row = appRow(app);
+            rows.add(row);
             grid.addView(row);
         }
+        return rows;
     }
 
-    private View appTile(KidApp app) {
-        LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setGravity(Gravity.CENTER);
-        tile.setPadding(dp(10), dp(14), dp(10), dp(12));
-        tile.setMinimumHeight(dp(124));
-        tile.setBackground(rounded(SURFACE, 18));
-        tile.setElevation(dp(1));
-        tile.setContentDescription(app.label);
+    private View appRow(KidApp app) {
+        // Niagara-style row: icon + label directly on the background,
+        // left-aligned with a generous touch target — no card chrome.
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(12), dp(8), dp(12));
+        row.setMinimumHeight(dp(68));
+        row.setBackgroundResource(selectableItemBackground());
+        row.setContentDescription(app.label);
 
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(app.icon);
-        LinearLayout.LayoutParams iconLp =
-                new LinearLayout.LayoutParams(dp(52), dp(52));
-        icon.setLayoutParams(iconLp);
-        tile.addView(icon);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        TextView label = text(app.label, 12, TEXT, false);
-        label.setGravity(Gravity.CENTER);
-        label.setMaxLines(2);
+        TextView label = text(app.label, 17, TEXT, false);
+        label.setMaxLines(1);
         label.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        labelLp.topMargin = dp(8);
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = dp(18);
         label.setLayoutParams(labelLp);
-        tile.addView(label);
+        row.addView(label);
 
-        tile.setOnClickListener(v -> launchKidApp(app.pkg));
-        return tile;
+        row.setOnClickListener(v -> launchKidApp(app.pkg));
+        return row;
+    }
+
+    private static char initialOf(String label) {
+        if (label == null || label.isEmpty()) return '#';
+        char c = Character.toUpperCase(label.charAt(0));
+        return (c >= 'A' && c <= 'Z') ? c : '#';
+    }
+
+    private void scrollToFirst(ScrollView scroll, LinearLayout grid,
+                               List<View> rows, List<KidApp> apps, char initial) {
+        for (int i = 0; i < apps.size(); i++) {
+            if (rows.get(i).getVisibility() == View.VISIBLE
+                    && initialOf(apps.get(i).label) == initial) {
+                int y = grid.getTop() + rows.get(i).getTop() - dp(6);
+                scroll.smoothScrollTo(0, Math.max(0, y));
+                return;
+            }
+        }
     }
 
     private void launchKidApp(String pkg) {
