@@ -89,5 +89,7 @@ jobs:
             the same key, so updates install in place and keep your settings.
 
             Workflows / permissions this build needs on the phone:
-            Usage Access, Exact Alarms, Notifications, and (for in-app
-            updates) "Install via unknown apps" for LuckLock.
+            Usage Access, Exact Alarms, Notifications, Display over other
+            apps, Accessibility, and ignoring battery optimization. These
+            let the lock start before first unlock and survive restarts.
+            Allow "Install unknown apps" for LuckLock to use in-app updates.

@@ -28,6 +28,12 @@ public class BlockedActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView countdownView;
     private boolean finished = false;
+    private static volatile boolean sVisible = false;
+
+    /** True while the shield is actually on screen (not just requested). */
+    public static boolean isVisible() {
+        return sVisible;
+    }
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -92,14 +98,24 @@ public class BlockedActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        sVisible = true;
+        ShieldLauncher.onShieldShown();
         handler.removeCallbacks(ticker);
         handler.post(ticker);
     }
 
     @Override
     protected void onPause() {
+        sVisible = false;
         handler.removeCallbacks(ticker);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        sVisible = false;
+        ShieldLauncher.onShieldShown();
+        super.onDestroy();
     }
 
     @Override

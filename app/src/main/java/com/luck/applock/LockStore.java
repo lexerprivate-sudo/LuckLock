@@ -24,8 +24,55 @@ public final class LockStore {
 
     private LockStore() {}
 
+    /**
+     * Lock state lives in DEVICE-PROTECTED storage so a direct-boot receiver
+     * and the monitoring service can read it before the first unlock. On a
+     * PIN/pattern-locked phone, credential-encrypted prefs are unavailable
+     * until the user unlocks — which is exactly when the lock must already be
+     * running.
+     */
     private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Context storage = context.createDeviceProtectedStorageContext();
+        migrateFromCredentialStorage(context, storage);
+        return storage.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * One-time copy of a lock started by v1.0.5 or earlier (credential-encrypted
+     * storage). Best-effort: while the device is locked, CE storage throws and
+     * the copy happens on the next call after unlock.
+     */
+    private static void migrateFromCredentialStorage(Context context, Context deContext) {
+        try {
+            SharedPreferences de =
+                    deContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (de.contains(KEY_UNLOCK_AT) || de.contains(KEY_SELECTED)) return;
+            SharedPreferences ce =
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (!ce.contains(KEY_UNLOCK_AT) && !ce.contains(KEY_SELECTED)) return;
+
+            SharedPreferences.Editor editor = de.edit();
+            if (ce.contains(KEY_UNLOCK_AT)) {
+                editor.putLong(KEY_UNLOCK_AT, ce.getLong(KEY_UNLOCK_AT, 0L));
+            }
+            if (ce.contains(KEY_STARTED_AT)) {
+                editor.putLong(KEY_STARTED_AT, ce.getLong(KEY_STARTED_AT, 0L));
+            }
+            if (ce.contains(KEY_BEAST)) {
+                editor.putBoolean(KEY_BEAST, ce.getBoolean(KEY_BEAST, false));
+            }
+            Set<String> blocked = ce.getStringSet(KEY_BLOCKED, null);
+            if (blocked != null) {
+                editor.putStringSet(KEY_BLOCKED, new HashSet<>(blocked));
+            }
+            Set<String> selected = ce.getStringSet(KEY_SELECTED, null);
+            if (selected != null) {
+                editor.putStringSet(KEY_SELECTED, new HashSet<>(selected));
+            }
+            editor.commit();
+        } catch (Exception ignored) {
+            // Direct boot: CE storage is not mounted yet.
+        }
     }
 
     /** Starts a lock lasting [durationMs]. Returns the unlock deadline (epoch ms). */
@@ -72,6 +119,17 @@ public final class LockStore {
                 .remove(KEY_BLOCKED)
                 .remove(KEY_BEAST)
                 .commit();
+        // Also drop the pre-v1.0.6 copy, best-effort. CE storage is not
+        // available before the first unlock.
+        try {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .remove(KEY_UNLOCK_AT)
+                    .remove(KEY_STARTED_AT)
+                    .remove(KEY_BLOCKED)
+                    .remove(KEY_BEAST)
+                    .commit();
+        } catch (Exception ignored) {
+        }
     }
 
     /** Picker selection (UI-only state, restored on next launch). */

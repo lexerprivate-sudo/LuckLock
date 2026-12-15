@@ -26,11 +26,10 @@
     <!-- Re-arm the lock after reboot / update / clock change -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Exact unlock alarm (user-grantable on 12-12L; pre-granted policy on 13+) -->
-    <uses-permission
-        android:name="android.permission.SCHEDULE_EXACT_ALARM"
-        android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Exact unlock alarm. On API 33+ targetSdk 32 apps keep the Android 12
+         behavior where this is granted by default; canScheduleExactAlarms()
+         still guards every set call. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Shield fallback / staying alive -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -46,6 +45,7 @@
 
     <application
         android:allowBackup="false"
+        android:directBootAware="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -74,11 +74,29 @@
         <!-- Foreground monitor: polls UsageStats, launches the shield. -->
         <service
             android:name=".MonitoringService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="App usage monitoring for digital wellbeing" />
+        </service>
+
+        <!-- Event-driven detector + early boot resurrection. The system
+             re-binds this after boot/unlock, before JobScheduler's deferred
+             jobs can run. -->
+        <service
+            android:name=".LuckAccessibilityService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
         </service>
 
         <!-- Persisted periodic job: resurrects monitoring after reboot even
@@ -87,18 +105,24 @@
              JobStore, no broadcast delivery to the app required. -->
         <service
             android:name=".MonitoringJobService"
+            android:directBootAware="true"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Re-arms alarms + restarts the service after reboot/update/clock
-             change. exported=false still receives protected system broadcasts. -->
+             change. Must be exported=true so the SYSTEM can deliver the
+             protected BOOT_COMPLETED/USER_UNLOCKED broadcasts; only the
+             system can send those actions. -->
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:enabled="true"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -108,6 +132,7 @@
         <!-- Exact-alarm unlock + re-arm when the user grants exact alarms -->
         <receiver
             android:name=".AlarmReceiver"
+            android:directBootAware="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />

@@ -43,11 +43,14 @@ public class MonitoringService extends Service {
     // a compile-time constant, inlined by javac, so referencing it inside the
     // SDK>=34 branch below is safe on older runtimes.
 
+    private static volatile boolean sRunning = false;
     private volatile boolean running = false;
     private Thread pollThread;
-    private final Object shieldLock = new Object();
-    private String lastShieldPkg = null;
-    private long lastShieldAtMs = 0L;
+
+    /** True while this process hosts a live MonitoringService instance. */
+    public static boolean isRunning() {
+        return sRunning;
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -56,6 +59,8 @@ public class MonitoringService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        android.util.Log.i("LuckLock", "MonitoringService start action="
+                + (intent == null ? "null" : intent.getAction()));
         // Must call startForeground promptly (within ~5s of startForegroundService).
         startForegroundWithNotification();
 
@@ -67,6 +72,7 @@ public class MonitoringService extends Service {
         // locked (OEM battery killer, pressure), the heartbeat alarm
         // restarts it within MONITOR_HEARTBEAT_MS.
         AlarmScheduler.scheduleMonitorRetry(this, AlarmScheduler.MONITOR_HEARTBEAT_MS);
+        sRunning = true;
         if (!running) {
             running = true;
             pollThread = new Thread(this::pollLoop, "monitoring-poll");
@@ -79,21 +85,27 @@ public class MonitoringService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        sRunning = false;
         pollThread = null;
         super.onDestroy();
     }
 
     private void pollLoop() {
-        UsageStatsManager usm =
-                (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
-        if (usm == null) {
-            running = false;
-            return;
+        Set<String> homePkgs;
+        try {
+            homePkgs = launcherPackages();
+        } catch (Exception e) {
+            // Package manager may be unavailable for a moment during direct boot.
+            homePkgs = new HashSet<>();
         }
-        Set<String> homePkgs = launcherPackages();
         boolean firstPass = true;
         while (running) {
             try {
+                UsageStatsManager usm =
+                        (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
+                if (usm == null) {
+                    throw new IllegalStateException("UsageStatsManager unavailable");
+                }
                 if (!LockStore.isLocked(this)) {
                     // Expired (alarm under Doze may lag): clean up + exit.
                     LockStore.clear(this);
@@ -148,25 +160,11 @@ public class MonitoringService extends Service {
             }
         }
         running = false;
+        sRunning = false;
     }
 
     private void launchShield(String blockedPackage) {
-        long now = System.currentTimeMillis();
-        synchronized (shieldLock) {
-            if (blockedPackage.equals(lastShieldPkg) && now - lastShieldAtMs < 5_000L) {
-                return; // throttle duplicate resumed events
-            }
-            lastShieldPkg = blockedPackage;
-            lastShieldAtMs = now;
-        }
-        Intent intent = new Intent(this, BlockedActivity.class)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                .putExtra(BlockedActivity.EXTRA_BLOCKED_PACKAGE, blockedPackage);
-        try {
-            startActivity(intent);
-        } catch (Exception e) {
-            // Android 10+ background-activity-start restrictions can reject
-            // this. Fallback (like bePresent): tap-to-open-shield notification.
+        if (!ShieldLauncher.launch(this, blockedPackage)) {
             notifyShieldFallback(blockedPackage);
         }
     }

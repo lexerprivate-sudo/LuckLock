@@ -35,9 +35,9 @@ android {
     defaultConfig {
         applicationId = "com.luck.applock"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
+        targetSdk = 32
+        versionCode = 7
+        versionName = "1.0.6"
     }
 
     buildTypes {
@@ -52,6 +52,14 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Sideloaded app, not distributed on Google Play. targetSdk 32 keeps
+        // the Android 12 exact-alarm behavior. Boot recovery does not depend
+        // on BOOT_COMPLETED delivery: the app is directBootAware and the
+        // receiver handles LOCKED_BOOT_COMPLETED.
+        disable += "ExpiredTargetSdkVersion"
     }
 }
 

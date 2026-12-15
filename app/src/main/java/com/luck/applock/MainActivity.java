@@ -258,6 +258,8 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             }
         });
+        addPermissionRow("Accessibility", () ->
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(permissionsCard);
 
         // Apps ----------------------------------------------------------
@@ -851,6 +853,21 @@ public class MainActivity extends Activity {
                             .setData(Uri.parse("package:" + getPackageName())));
             return;
         }
+        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+        if (powerManager != null
+                && !powerManager.isIgnoringBatteryOptimizations(getPackageName())) {
+            permissionDialog("Battery exemption is required",
+                    "So the lock can restart itself after a reboot.",
+                    new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        if (!isAccessibilityEnabled()) {
+            permissionDialog("Accessibility is required",
+                    "So the lock restarts immediately after a reboot.",
+                    new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -878,7 +895,13 @@ public class MainActivity extends Activity {
 
     private void permissionDialog(String title, String message, Intent settingsIntent) {
         showMessageDialog(title, message, "Open settings", ACCENT, "Cancel",
-                () -> startActivity(settingsIntent));
+                () -> {
+                    try {
+                        startActivity(settingsIntent);
+                    } catch (Exception e) {
+                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    }
+                });
     }
 
     private void confirmEndLock() {
@@ -970,6 +993,7 @@ public class MainActivity extends Activity {
                     == PackageManager.PERMISSION_GRANTED);
         }
         states.add(isIgnoringBatteryOptimizations());
+        states.add(isAccessibilityEnabled());
         boolean[] out = new boolean[states.size()];
         for (int i = 0; i < states.size(); i++) out[i] = states.get(i);
         return out;
@@ -987,6 +1011,22 @@ public class MainActivity extends Activity {
     private boolean isIgnoringBatteryOptimizations() {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    /** True when the user has enabled LuckLock's accessibility service. */
+    private boolean isAccessibilityEnabled() {
+        String enabled = Settings.Secure.getString(getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (enabled == null || enabled.isEmpty()) return false;
+        String full = getPackageName() + "/" + LuckAccessibilityService.class.getName();
+        String shortForm = getPackageName() + "/."
+                + LuckAccessibilityService.class.getSimpleName();
+        for (String part : enabled.split(":")) {
+            if (part.equalsIgnoreCase(full) || part.equalsIgnoreCase(shortForm)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void requestNotificationPermissionIfNeeded() {

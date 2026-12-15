@@ -26,6 +26,14 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
+        boolean unlocked = true;
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            android.os.UserManager um =
+                    (android.os.UserManager) context.getSystemService(Context.USER_SERVICE);
+            unlocked = um == null || um.isUserUnlocked();
+        }
+        android.util.Log.i("LuckLock", "BootReceiver action=" + intent.getAction()
+                + " userUnlocked=" + unlocked);
         // goAsync(): keep the broadcast alive briefly for the (fast) reconcile.
         final PendingResult pending = goAsync();
         final Context appContext = context.getApplicationContext();
@@ -42,6 +50,7 @@ public class BootReceiver extends BroadcastReceiver {
 
     static void reconcile(Context context) {
         long unlockAt = LockStore.unlockAt(context);
+        android.util.Log.i("LuckLock", "BootReceiver reconcile unlockAt=" + unlockAt);
         if (unlockAt <= 0L) {
             return; // no lock was ever started
         }

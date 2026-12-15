@@ -28,6 +28,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                 MonitoringStarter.start(appContext);
                 AlarmScheduler.scheduleMonitorRetry(appContext,
                         AlarmScheduler.MONITOR_HEARTBEAT_MS);
+                MonitoringStarter.ensureWatchdogScheduled(appContext);
             }
         } else if (AlarmScheduler.ACTION_UNLOCK.equals(action)) {
             long unlockAt = LockStore.unlockAt(appContext);
