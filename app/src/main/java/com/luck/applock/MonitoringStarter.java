@@ -1,5 +1,8 @@
 package com.luck.applock;
 
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -51,5 +54,48 @@ public final class MonitoringStarter {
         if (!LockStore.isLocked(context)) return;
         start(context);
         AlarmScheduler.scheduleMonitorRetry(context, 20_000L);
+        scheduleMonitorJob(context);
+    }
+
+    private static final int JOB_ID_MONITOR = 2001;
+
+    /**
+     * Persisted periodic job (~15 min, wide flex window) that resurrects
+     * monitoring while locked. Persisted jobs survive reboot in the
+     * system's JobStore and are rescheduled by the system after boot —
+     * unlike BOOT_COMPLETED, whose delivery some Android versions defer
+     * (Android 15 offload queue) and some OEM autostart managers block.
+     * Scheduling with the same ID replaces, so repeated calls are safe.
+     */
+    public static void scheduleMonitorJob(Context context) {
+        try {
+            JobScheduler scheduler =
+                    (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler == null) return;
+            // 15 min interval (the platform minimum) with a full-width flex
+            // window, so the first run can happen as soon as the system
+            // allows — including right after boot, when a persisted job
+            // restored from JobStore is already due.
+            JobInfo job = new JobInfo.Builder(JOB_ID_MONITOR,
+                    new ComponentName(context, MonitoringJobService.class))
+                    .setPersisted(true)
+                    .setPeriodic(900_000L, 900_000L)
+                    .build();
+            scheduler.schedule(job);
+        } catch (Exception e) {
+            Log.w("LuckLock", "Monitor job schedule failed", e);
+        }
+    }
+
+    public static void cancelMonitorJob(Context context) {
+        try {
+            JobScheduler scheduler =
+                    (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null) {
+                scheduler.cancel(JOB_ID_MONITOR);
+            }
+        } catch (Exception e) {
+            Log.w("LuckLock", "Monitor job cancel failed", e);
+        }
     }
 }

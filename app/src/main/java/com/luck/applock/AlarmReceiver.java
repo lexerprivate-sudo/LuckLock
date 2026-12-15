@@ -38,6 +38,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                 // Deadline reached: release the lock.
                 LockStore.clear(appContext);
                 AlarmScheduler.cancelMonitorRetry(appContext);
+                MonitoringStarter.cancelMonitorJob(appContext);
                 MonitoringStarter.stop(appContext);
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

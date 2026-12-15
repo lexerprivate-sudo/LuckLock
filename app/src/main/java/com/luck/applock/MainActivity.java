@@ -862,7 +862,7 @@ public class MainActivity extends Activity {
         long unlockAt = LockStore.startLock(this, durationMs,
                 new HashSet<>(selectedPkgs), strictSwitch.isChecked());
         AlarmScheduler.scheduleUnlock(this, unlockAt);
-        MonitoringStarter.start(this);
+        MonitoringStarter.ensureRunning(this);
         toast("Locked until " + DateFormat.getTimeInstance(
                 DateFormat.SHORT).format(new Date(unlockAt)));
         refreshStatus();
@@ -901,6 +901,7 @@ public class MainActivity extends Activity {
         LockStore.clear(this);
         AlarmScheduler.cancelUnlock(this);
         AlarmScheduler.cancelMonitorRetry(this);
+        MonitoringStarter.cancelMonitorJob(this);
         MonitoringStarter.stop(this);
         refreshStatus();
     }
@@ -925,6 +926,7 @@ public class MainActivity extends Activity {
                 LockStore.clear(this);
                 AlarmScheduler.cancelUnlock(this);
                 AlarmScheduler.cancelMonitorRetry(this);
+                MonitoringStarter.cancelMonitorJob(this);
             }
             statusView.setText("No active lock");
             statusView.setTextColor(TEXT);

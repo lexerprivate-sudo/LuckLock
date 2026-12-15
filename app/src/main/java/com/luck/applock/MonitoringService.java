@@ -99,6 +99,7 @@ public class MonitoringService extends Service {
                     LockStore.clear(this);
                     AlarmScheduler.cancelUnlock(this);
                     AlarmScheduler.cancelMonitorRetry(this);
+                    MonitoringStarter.cancelMonitorJob(this);
                     running = false;
                     stopSelf();
                     break;

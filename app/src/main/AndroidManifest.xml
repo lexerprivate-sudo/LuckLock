@@ -81,6 +81,15 @@
                 android:value="App usage monitoring for digital wellbeing" />
         </service>
 
+        <!-- Persisted periodic job: resurrects monitoring after reboot even
+             when BOOT_COMPLETED delivery is deferred/blocked (Android 15
+             offload queue, OEM autostart managers). System-scheduled from
+             JobStore, no broadcast delivery to the app required. -->
+        <service
+            android:name=".MonitoringJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Re-arms alarms + restarts the service after reboot/update/clock
              change. exported=false still receives protected system broadcasts. -->
         <receiver

@@ -50,6 +50,7 @@ public class BootReceiver extends BroadcastReceiver {
             LockStore.clear(context);
             AlarmScheduler.cancelUnlock(context);
             AlarmScheduler.cancelMonitorRetry(context);
+            MonitoringStarter.cancelMonitorJob(context);
             return;
         }
         // Still locked: alarms were cleared by the reboot — re-arm them.
