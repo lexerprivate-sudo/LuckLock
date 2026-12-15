@@ -89,15 +89,29 @@ public final class KidGuard {
      * True when the event is the notification shade, quick settings, recents
      * or the global power menu. These are systemui surfaces, not real app
      * switches, so they get collapsed instead of triggering a Home bounce.
+     * OEM systemui forks (e.g. XOS control center) use different class
+     * names, so for systemui packages also match panel/qs/shade tokens.
      */
     public static boolean isSystemUiSurface(AccessibilityEvent event) {
         if (event == null || event.getClassName() == null) return false;
         String cls = event.getClassName().toString().toLowerCase(Locale.ROOT);
-        return cls.contains("notificationshade")
+        if (cls.contains("notificationshade")
                 || cls.contains("quicksettings")
                 || cls.contains("recents")
                 || cls.contains("overview")
-                || cls.contains("globalactions");
+                || cls.contains("globalactions")) {
+            return true;
+        }
+        CharSequence pkgCs = event.getPackageName();
+        String pkg = pkgCs == null ? "" : pkgCs.toString().toLowerCase(Locale.ROOT);
+        if (pkg.contains("systemui")) {
+            return cls.contains("panel")
+                    || cls.contains("controlcenter")
+                    || cls.contains("controlcentre")
+                    || cls.contains("shade")
+                    || cls.contains("qs");
+        }
+        return false;
     }
 
     /** Bring Kid Space back after a non-allowed app/surface appeared. */

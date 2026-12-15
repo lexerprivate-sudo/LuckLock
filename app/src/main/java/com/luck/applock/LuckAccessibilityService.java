@@ -72,8 +72,14 @@ public class LuckAccessibilityService extends AccessibilityService {
         if (pkg.equals(getPackageName())) return;
         // Shade, recents, quick settings and the power menu are not app
         // switches: collapse them without leaving the current screen.
+        // GLOBAL_ACTION_HOME first (like pressing Home): it dismisses
+        // recents/shade/QS at the system level, including OEM forks whose
+        // recents/QS ignore injected BACK (observed on XOS in user video).
+        // BACK attempt remains as fallback for AOSP-style surfaces.
         if (KidGuard.isSystemUiSurface(event)) {
-            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!performGlobalAction(GLOBAL_ACTION_HOME)) {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
             return;
         }
         if (KidGuard.isAllowed(this, pkg)) return;

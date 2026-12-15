@@ -56,8 +56,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LuckLock">
 
+        <!-- excludeFromRecents: the control screen must not appear as a
+             floating card in the stock recents UI (Kid Space owns Home
+             while active; the card is unreachable anyway because
+             MainActivity forwards straight to KidSpaceActivity). -->
         <activity
             android:name=".MainActivity"
+            android:excludeFromRecents="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
