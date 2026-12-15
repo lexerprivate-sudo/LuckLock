@@ -64,11 +64,12 @@ public final class MonitoringStarter {
     }
 
     /**
-     * If a lock is active, start monitoring, arm the quick exact-alarm retry,
-     * make sure the slow periodic backstop exists, and arm the fast watchdog.
+     * While a timed lock or Kid Space is active: start monitoring, arm the
+     * quick exact-alarm retry, make sure the slow periodic backstop exists,
+     * and arm the fast watchdog.
      */
     public static void ensureRunning(Context context) {
-        if (!LockStore.isLocked(context)) return;
+        if (!LockStore.isLocked(context) && !KidStore.isActive(context)) return;
         start(context);
         AlarmScheduler.scheduleMonitorRetry(context, 20_000L);
         ensureMonitorJobScheduled(context);

@@ -18,9 +18,9 @@ import android.util.Log;
  *    run. The watchdog is the fast path: after a reboot the pending job is
  *    due immediately, so the system starts the app as soon as boot allows.
  *
- * Each run: if still locked, start monitoring, arm the exact-alarm retry as
- * backup, keep the periodic backstop, and re-arm the watchdog. If not
- * locked, cancel the whole chain.
+ * Each run: if still locked or in Kid Space, start monitoring, arm the
+ * exact-alarm retry as backup, keep the periodic backstop, and re-arm the
+ * watchdog. If neither mode is active, cancel the whole chain.
  */
 public class MonitoringJobService extends JobService {
 
@@ -28,7 +28,7 @@ public class MonitoringJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         try {
             android.util.Log.i("LuckLock", "MonitoringJobService run jobId=" + params.getJobId());
-            if (!LockStore.isLocked(this)) {
+            if (!LockStore.isLocked(this) && !KidStore.isActive(this)) {
                 MonitoringStarter.cancelMonitorJob(this);
                 return false;
             }

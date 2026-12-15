@@ -51,29 +51,32 @@ public class BootReceiver extends BroadcastReceiver {
     static void reconcile(Context context) {
         long unlockAt = LockStore.unlockAt(context);
         android.util.Log.i("LuckLock", "BootReceiver reconcile unlockAt=" + unlockAt);
-        if (unlockAt <= 0L) {
-            return; // no lock was ever started
+        if (unlockAt > 0L) {
+            if (System.currentTimeMillis() >= unlockAt) {
+                // Deadline passed while off / before boot completed: expire.
+                LockStore.clear(context);
+                AlarmScheduler.cancelUnlock(context);
+                AlarmScheduler.cancelMonitorRetry(context);
+                MonitoringStarter.cancelMonitorJob(context);
+            } else {
+                // Still locked: alarms were cleared by the reboot — re-arm them.
+                // MonitoringStarter.ensureRunning starts the service now if Android
+                // allows it AND arms an exact-alarm retry ~20s out. That retry is
+                // essential: Android 12+ rejects foreground-service starts from
+                // boot receivers, and Android 15 may defer BOOT_COMPLETED delivery
+                // itself — the alarm-fired retry is exempt and resurrects the
+                // service seconds after this receiver runs.
+                try {
+                    AlarmScheduler.scheduleUnlock(context, unlockAt);
+                } catch (Exception e) {
+                    android.util.Log.w("LuckLock", "Boot: unlock alarm re-arm failed", e);
+                }
+            }
         }
-        if (System.currentTimeMillis() >= unlockAt) {
-            // Deadline passed while off / before boot completed: expire.
-            LockStore.clear(context);
-            AlarmScheduler.cancelUnlock(context);
-            AlarmScheduler.cancelMonitorRetry(context);
-            MonitoringStarter.cancelMonitorJob(context);
-            return;
+        // Kid Space is independent of the timed lock: it must come back after
+        // reboot/update even when no lock deadline exists.
+        if (LockStore.isLocked(context) || KidStore.isActive(context)) {
+            MonitoringStarter.ensureRunning(context);
         }
-        // Still locked: alarms were cleared by the reboot — re-arm them.
-        // MonitoringStarter.ensureRunning starts the service now if Android
-        // allows it AND arms an exact-alarm retry ~20s out. That retry is
-        // essential: Android 12+ rejects foreground-service starts from
-        // boot receivers, and Android 15 may defer BOOT_COMPLETED delivery
-        // itself — the alarm-fired retry is exempt and resurrects the
-        // service seconds after this receiver runs.
-        try {
-            AlarmScheduler.scheduleUnlock(context, unlockAt);
-        } catch (Exception e) {
-            android.util.Log.w("LuckLock", "Boot: unlock alarm re-arm failed", e);
-        }
-        MonitoringStarter.ensureRunning(context);
     }
 }

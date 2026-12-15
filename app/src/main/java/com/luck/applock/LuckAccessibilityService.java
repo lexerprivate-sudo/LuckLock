@@ -27,9 +27,10 @@ public class LuckAccessibilityService extends AccessibilityService {
 
     @Override
     public void onServiceConnected() {
-        Log.i("LuckLock", "Accessibility connected while locked=" + LockStore.isLocked(this));
+        Log.i("LuckLock", "Accessibility connected while locked="
+                + LockStore.isLocked(this) + " kidSpace=" + KidStore.isActive(this));
         homePkgs = launcherPackages();
-        if (LockStore.isLocked(this)) {
+        if (LockStore.isLocked(this) || KidStore.isActive(this)) {
             MonitoringStarter.ensureRunning(this);
         }
     }
@@ -43,6 +44,14 @@ public class LuckAccessibilityService extends AccessibilityService {
         CharSequence name = event.getPackageName();
         if (name == null) return;
         String pkg = name.toString();
+
+        // Kid Space owns Home while it is on: every window that is not on the
+        // allowlist gets sent back, including other launchers and Settings.
+        if (KidStore.isActive(this)) {
+            enforceKidSpace(event, pkg);
+            return;
+        }
+
         if (pkg.equals(getPackageName())
                 || "com.android.systemui".equals(pkg)
                 || homePkgs.contains(pkg)) {
@@ -57,6 +66,23 @@ public class LuckAccessibilityService extends AccessibilityService {
 
         android.util.Log.i("LuckLock", "Accessibility blocked pkg=" + pkg);
         ShieldLauncher.launch(this, pkg);
+    }
+
+    private void enforceKidSpace(AccessibilityEvent event, String pkg) {
+        if (pkg.equals(getPackageName())) return;
+        // Shade, recents, quick settings and the power menu are not app
+        // switches: collapse them without leaving the current screen.
+        if (KidGuard.isSystemUiSurface(event)) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            return;
+        }
+        if (KidGuard.isAllowed(this, pkg)) return;
+
+        MonitoringStarter.ensureRunning(this);
+        android.util.Log.i("LuckLock", "Kid Space bounce pkg=" + pkg);
+        if (!KidGuard.showHome(this)) {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+        }
     }
 
     @Override

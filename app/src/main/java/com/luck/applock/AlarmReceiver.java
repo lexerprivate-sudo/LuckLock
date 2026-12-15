@@ -20,11 +20,11 @@ public class AlarmReceiver extends BroadcastReceiver {
         Context appContext = context.getApplicationContext();
 
         if (AlarmScheduler.ACTION_MONITOR_RETRY.equals(action)) {
-            // Resurrection heartbeat while locked: exact-alarm receivers are
-            // exempt from background FGS-start restrictions, so this start
-            // succeeds even where a boot receiver's was rejected. Re-arm
-            // the heartbeat so the chain repeats until the lock ends.
-            if (LockStore.isLocked(appContext)) {
+            // Resurrection heartbeat while locked or in Kid Space: exact-alarm
+            // receivers are exempt from background FGS-start restrictions, so
+            // this start succeeds even where a boot receiver's was rejected.
+            // Re-arm the heartbeat so the chain repeats until the mode ends.
+            if (LockStore.isLocked(appContext) || KidStore.isActive(appContext)) {
                 MonitoringStarter.start(appContext);
                 AlarmScheduler.scheduleMonitorRetry(appContext,
                         AlarmScheduler.MONITOR_HEARTBEAT_MS);
@@ -36,11 +36,16 @@ public class AlarmReceiver extends BroadcastReceiver {
                 // Clock moved backwards / fired early: re-arm for real deadline.
                 AlarmScheduler.scheduleUnlock(appContext, unlockAt);
             } else {
-                // Deadline reached: release the lock.
+                // Deadline reached: release the lock. Kid Space is a separate
+                // mode and keeps monitoring if it is still on.
                 LockStore.clear(appContext);
                 AlarmScheduler.cancelMonitorRetry(appContext);
                 MonitoringStarter.cancelMonitorJob(appContext);
-                MonitoringStarter.stop(appContext);
+                if (KidStore.isActive(appContext)) {
+                    MonitoringStarter.ensureRunning(appContext);
+                } else {
+                    MonitoringStarter.stop(appContext);
+                }
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {

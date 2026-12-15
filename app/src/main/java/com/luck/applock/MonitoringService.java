@@ -106,8 +106,8 @@ public class MonitoringService extends Service {
                 if (usm == null) {
                     throw new IllegalStateException("UsageStatsManager unavailable");
                 }
-                if (!LockStore.isLocked(this)) {
-                    // Expired (alarm under Doze may lag): clean up + exit.
+                if (!LockStore.isLocked(this) && !KidStore.isActive(this)) {
+                    // Neither mode is active: clean up + exit.
                     LockStore.clear(this);
                     AlarmScheduler.cancelUnlock(this);
                     AlarmScheduler.cancelMonitorRetry(this);
@@ -117,8 +117,12 @@ public class MonitoringService extends Service {
                     break;
                 }
 
-                Set<String> blocked = LockStore.blockedPackages(this);
-                if (!blocked.isEmpty()) {
+                boolean kidSpace = KidStore.isActive(this);
+                boolean locked = LockStore.isLocked(this);
+                Set<String> blocked = locked
+                        ? LockStore.blockedPackages(this)
+                        : new HashSet<>();
+                if (!blocked.isEmpty() || kidSpace) {
                     long now = System.currentTimeMillis();
                     // First pass after (re)start uses a wide window so a
                     // blocked app already open (e.g. opened right after a
@@ -141,10 +145,16 @@ public class MonitoringService extends Service {
                         }
                     }
                     if (foreground != null
-                            && blocked.contains(foreground)
-                            && !homePkgs.contains(foreground)
                             && !getPackageName().equals(foreground)) {
-                        launchShield(foreground);
+                        if (locked && blocked.contains(foreground)
+                                && !homePkgs.contains(foreground)) {
+                            launchShield(foreground);
+                        } else if (kidSpace
+                                && !KidGuard.isAllowed(this, foreground)) {
+                            // UsageStats fallback when accessibility misses an
+                            // event: bring Kid Space back to the front.
+                            KidGuard.showHome(this);
+                        }
                     }
                 }
                 Thread.sleep(POLL_MS);
@@ -216,9 +226,14 @@ public class MonitoringService extends Service {
 
     private void startForegroundWithNotification() {
         ensureChannel();
+        boolean kidSpace = KidStore.isActive(this);
         long unlockAt = LockStore.unlockAt(this);
+        String title = "LuckLock is active";
         String text = "Monitoring your app usage";
-        if (unlockAt > 0L) {
+        if (kidSpace) {
+            title = "Kid Space is on";
+            text = "Home always returns to Kid Space";
+        } else if (unlockAt > 0L) {
             long remainingMs = unlockAt - System.currentTimeMillis();
             if (remainingMs > 0) {
                 text = "Locked for " + LockStore.formatRemaining(remainingMs) + " more";
@@ -226,7 +241,7 @@ public class MonitoringService extends Service {
         }
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("LuckLock is active")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
                 .build();

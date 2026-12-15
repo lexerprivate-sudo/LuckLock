@@ -102,6 +102,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Kid Space owns the device while active; the app icon and recents
+        // must not turn it into a settings screen. The parent reaches the
+        // setup flow only after the PIN exits Kid Space.
+        if (KidStore.isActive(this)) {
+            showKidSpace();
+            return;
+        }
         buildUi();
         if (LockStore.isLocked(this)) applyDurationFromActiveLock();
         loadAppsAsync();
@@ -111,6 +118,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (KidStore.isActive(this)) {
+            showKidSpace();
+            return;
+        }
         // Self-heal: if a lock is active but monitoring died (reboot race,
         // OEM kill), opening the app revives it immediately — starts from
         // the foreground activity are always allowed.
@@ -121,6 +132,13 @@ public class MainActivity extends Activity {
         refreshStatus();
         handler.removeCallbacks(ticker);
         handler.post(ticker);
+    }
+
+    private void showKidSpace() {
+        handler.removeCallbacks(ticker);
+        startActivity(new Intent(this, KidSpaceActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        finish();
     }
 
     @Override
@@ -371,6 +389,31 @@ public class MainActivity extends Activity {
         stopButton.setLayoutParams(stopLp);
         stopButton.setVisibility(View.GONE);
         root.addView(stopButton);
+
+        // Kid Space ----------------------------------------------------
+        root.addView(sectionLabel("Kid Space"));
+        LinearLayout kidCard = card();
+        kidCard.setPadding(dp(16), dp(14), dp(12), dp(14));
+        kidCard.setOnClickListener(v -> startActivity(
+                new Intent(this, KidSpaceActivity.class)
+                        .putExtra(KidSpaceActivity.EXTRA_SETUP, true)));
+        LinearLayout kidRow = new LinearLayout(this);
+        kidRow.setOrientation(LinearLayout.HORIZONTAL);
+        kidRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout kidTexts = new LinearLayout(this);
+        kidTexts.setOrientation(LinearLayout.VERTICAL);
+        kidTexts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        kidTexts.addView(text("Kid Space", 15, TEXT, true));
+        TextView kidHint = text("A simple home with chosen apps", 12, TEXT_SECONDARY, false);
+        kidHint.setPadding(0, dp(2), 0, 0);
+        kidTexts.addView(kidHint);
+        kidRow.addView(kidTexts);
+        TextView kidChevron = text("›", 24, TEXT_SECONDARY, false);
+        kidChevron.setPadding(dp(8), 0, dp(4), 0);
+        kidRow.addView(kidChevron);
+        kidCard.addView(kidRow);
+        root.addView(kidCard);
 
         // Footer --------------------------------------------------------
         updateStatusView = text("", 12, TEXT_SECONDARY, false);
