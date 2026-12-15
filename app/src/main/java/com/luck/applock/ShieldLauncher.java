@@ -13,7 +13,15 @@ import android.util.Log;
  */
 final class ShieldLauncher {
 
-    private static final long LAUNCH_GRACE_MS = 15_000L;
+    // Coalesce simultaneous detector calls only. BlockedActivity releases
+    // the gate via onShieldShown() as soon as it is on screen, so a short
+    // grace is enough — and important: if the system aborts the start
+    // (e.g. requested mid-transition; startActivity does not throw), a long
+    // grace would suppress every retry while the blocked app stays up.
+    // Retries are safe because launch() uses NEW_TASK without CLEAR_TASK:
+    // a retry delivers onNewIntent to the existing singleTask shield
+    // instead of destroying the instance that is still starting.
+    private static final long LAUNCH_GRACE_MS = 5_000L;
     private static volatile long sPendingUntilMs;
 
     private ShieldLauncher() {}
@@ -35,7 +43,7 @@ final class ShieldLauncher {
         sPendingUntilMs = now + LAUNCH_GRACE_MS;
         Log.i("LuckLock", "Shield launch pkg=" + blockedPackage);
         Intent intent = new Intent(context, BlockedActivity.class)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(BlockedActivity.EXTRA_BLOCKED_PACKAGE, blockedPackage);
         try {
             context.startActivity(intent);

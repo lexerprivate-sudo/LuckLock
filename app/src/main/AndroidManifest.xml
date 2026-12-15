@@ -68,13 +68,25 @@
         <!-- Kid Space. Also a HOME activity: the parent grants the Home role
              from the setup screen, and the guard keeps this on screen until
              the parent PIN is entered. device-protected storage keeps the
-             active flag readable before first unlock. -->
+             active flag readable before first unlock.
+             Attributes mirror shipped launchers (verified on Pixel Launcher:
+             empty taskAffinity = dedicated home task, clearTaskOnLaunch,
+             stateNotNeeded, resumeWhilePausing, singleTask). Without the
+             empty affinity this activity shares MainActivity's task, so it
+             appears in recents as a normal app task: swiping it away (or
+             Back) tears down the shared task and flashes the stock launcher
+             underneath before the guard resurrects Kid Space. -->
         <activity
             android:name=".KidSpaceActivity"
+            android:clearTaskOnLaunch="true"
+            android:configChanges="density|fontScale|keyboardHidden|layoutDirection|locale|mcc|mnc|orientation|screenLayout|screenSize|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
-            android:resizeableActivity="false"
+            android:resizeableActivity="true"
+            android:resumeWhilePausing="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

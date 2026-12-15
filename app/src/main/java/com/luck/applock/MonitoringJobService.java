@@ -14,9 +14,11 @@ import android.util.Log;
  *
  * Two jobs use this service:
  *  - JOB_ID_MONITOR (2001): 15-minute periodic backstop.
- *  - JOB_ID_WATCHDOG (2002): one-shot job re-scheduled every 30 s by each
- *    run. The watchdog is the fast path: after a reboot the pending job is
- *    due immediately, so the system starts the app as soon as boot allows.
+ *  - JOB_ID_WATCHDOG (2002): one-shot job re-scheduled by each run —
+ *    every 30 s while the screen is on, every 15 min with the screen off
+ *    (battery: nothing to enforce while the device sleeps). The watchdog
+ *    is the fast path: after a reboot the pending job is due immediately,
+ *    so the system starts the app as soon as boot allows.
  *
  * Each run: if still locked or in Kid Space, start monitoring, arm the
  * exact-alarm retry as backup, keep the periodic backstop, and re-arm the
@@ -41,7 +43,7 @@ public class MonitoringJobService extends JobService {
             }
             MonitoringStarter.ensureMonitorJobScheduled(this);
             MonitoringStarter.scheduleWatchdog(this,
-                    MonitoringStarter.WATCHDOG_INTERVAL_MS);
+                    MonitoringStarter.watchdogDelayMs(this));
         } catch (Exception e) {
             Log.w("LuckLock", "Monitor job failed", e);
         }

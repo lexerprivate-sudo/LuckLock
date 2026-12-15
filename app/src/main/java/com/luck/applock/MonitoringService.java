@@ -36,6 +36,14 @@ public class MonitoringService extends Service {
     private static final int NOTIF_ID = 1001;
     private static final int NOTIF_FALLBACK_ID = 1002;
     private static final long POLL_MS = 700L;
+    // Battery: once the foreground app is stable and allowed, back off to
+    // this cadence. Accessibility events still react instantly; this poll
+    // is only the fallback for missed events.
+    private static final long POLL_STABLE_MS = 5_000L;
+    private static final int POLL_STABLE_THRESHOLD = 8;
+    // Battery: with the screen off there is nothing to enforce. Sleep in
+    // long stretches instead of querying UsageStats every 700 ms.
+    private static final long SCREEN_OFF_POLL_MS = 20_000L;
     // UsageEvents.Event.ACTIVITY_RESUMED == 1 (== legacy MOVE_TO_FOREGROUND).
     // Literal used so this also links on API 26-28 runtimes.
     private static final int EVENT_RESUMED = 1;
@@ -99,6 +107,9 @@ public class MonitoringService extends Service {
             homePkgs = new HashSet<>();
         }
         boolean firstPass = true;
+        String lastForeground = null;
+        String stickyForeground = null;
+        int stablePolls = 0;
         while (running) {
             try {
                 UsageStatsManager usm =
@@ -117,6 +128,13 @@ public class MonitoringService extends Service {
                     break;
                 }
 
+                if (!MonitoringStarter.isInteractive(this)) {
+                    // Screen off: no enforcement possible or needed. Sleep
+                    // long; accessibility/watchdog resume instantly on use.
+                    Thread.sleep(SCREEN_OFF_POLL_MS);
+                    continue;
+                }
+
                 boolean kidSpace = KidStore.isActive(this);
                 boolean locked = LockStore.isLocked(this);
                 Set<String> blocked = locked
@@ -127,7 +145,12 @@ public class MonitoringService extends Service {
                     // First pass after (re)start uses a wide window so a
                     // blocked app already open (e.g. opened right after a
                     // reboot, before monitoring came back) still shields.
-                    long windowMs = firstPass ? 300_000L : 10_000L;
+                    // Later passes keep a 30 s trailing window; combined
+                    // with stickyForeground below, a blocked app that stays
+                    // in front remains detectable even if its resume event
+                    // ages out of the window (e.g. after an aborted shield
+                    // start that needs a retry a few seconds later).
+                    long windowMs = firstPass ? 300_000L : 30_000L;
                     firstPass = false;
                     UsageEvents events = usm.queryEvents(now - windowMs, now);
                     UsageEvents.Event event = new UsageEvents.Event();
@@ -144,20 +167,36 @@ public class MonitoringService extends Service {
                             }
                         }
                     }
+                    if (foreground != null) {
+                        stickyForeground = foreground;
+                    } else {
+                        // No resume event in the window: the last resumed
+                        // app is still the foreground candidate.
+                        foreground = stickyForeground;
+                    }
                     if (foreground != null
                             && !getPackageName().equals(foreground)) {
                         if (locked && blocked.contains(foreground)
                                 && !homePkgs.contains(foreground)) {
                             launchShield(foreground);
+                            stablePolls = 0;
                         } else if (kidSpace
                                 && !KidGuard.isAllowed(this, foreground)) {
                             // UsageStats fallback when accessibility misses an
                             // event: bring Kid Space back to the front.
                             KidGuard.showHome(this);
+                            stablePolls = 0;
                         }
                     }
+                    if (foreground == null || foreground.equals(lastForeground)) {
+                        stablePolls++;
+                    } else {
+                        stablePolls = 0;
+                        lastForeground = foreground;
+                    }
                 }
-                Thread.sleep(POLL_MS);
+                Thread.sleep(stablePolls >= POLL_STABLE_THRESHOLD
+                        ? POLL_STABLE_MS : POLL_MS);
             } catch (InterruptedException e) {
                 break;
             } catch (Exception e) {

@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.PowerManager;
 import android.util.Log;
 
 /** Starts/stops MonitoringService, swallowing Android 12+ FGS-start rejections. */
@@ -67,13 +68,40 @@ public final class MonitoringStarter {
      * While a timed lock or Kid Space is active: start monitoring, arm the
      * quick exact-alarm retry, make sure the slow periodic backstop exists,
      * and arm the fast watchdog.
+     *
+     * Battery: when the monitor is already running, do not re-arm the 20 s
+     * retry / 3 s watchdog on every call (HOME resumes, guard bounces).
+     * The service's own start already armed the 15-minute heartbeat; just
+     * make sure a watchdog job exists.
      */
     public static void ensureRunning(Context context) {
         if (!LockStore.isLocked(context) && !KidStore.isActive(context)) return;
+        if (MonitoringService.isRunning()) {
+            ensureWatchdogScheduled(context);
+            return;
+        }
         start(context);
         AlarmScheduler.scheduleMonitorRetry(context, 20_000L);
         ensureMonitorJobScheduled(context);
         scheduleWatchdog(context, WATCHDOG_FIRST_DELAY_MS);
+    }
+
+    /** True when the screen is on (device in interactive use). */
+    public static boolean isInteractive(Context context) {
+        PowerManager pm =
+                (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        return pm == null || pm.isInteractive();
+    }
+
+    /**
+     * Watchdog cadence: fast (30 s) only while the screen is on. With the
+     * screen off there is nothing to enforce, so the chain sleeps for
+     * 15 minutes instead of waking the CPU every 30 s all night. The next
+     * interactive moment re-arms the fast path immediately: accessibility
+     * rebinds/events and HOME resumes call ensureRunning().
+     */
+    public static long watchdogDelayMs(Context context) {
+        return isInteractive(context) ? WATCHDOG_INTERVAL_MS : 15 * 60_000L;
     }
 
     /**

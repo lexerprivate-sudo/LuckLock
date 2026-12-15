@@ -27,6 +27,7 @@ public class BlockedActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView countdownView;
+    private TextView titleView;
     private boolean finished = false;
     private static volatile boolean sVisible = false;
 
@@ -56,6 +57,7 @@ public class BlockedActivity extends Activity {
         setContentView(R.layout.activity_blocked);
 
         TextView title = findViewById(R.id.blockedTitle);
+        titleView = title;
         countdownView = findViewById(R.id.blockedCountdown);
         TextView untilView = findViewById(R.id.blockedUntil);
         long unlockAt = LockStore.unlockAt(this);
@@ -93,6 +95,26 @@ public class BlockedActivity extends Activity {
             finish();
         });
 
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // Retry launches (aborted first start, second detector) arrive here
+        // on the existing instance: refresh the blocked-app label.
+        if (titleView == null) return;
+        String pkg = intent != null
+                ? intent.getStringExtra(EXTRA_BLOCKED_PACKAGE) : null;
+        if (pkg != null && !pkg.isEmpty()) {
+            String label = pkg;
+            try {
+                label = getPackageManager().getApplicationLabel(
+                        getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            } catch (PackageManager.NameNotFoundException ignored) {
+            }
+            titleView.setText(label + " is blocked");
+        }
     }
 
     @Override

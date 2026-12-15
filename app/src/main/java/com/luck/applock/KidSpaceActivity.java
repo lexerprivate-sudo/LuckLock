@@ -99,6 +99,9 @@ public class KidSpaceActivity extends Activity {
     private TextView clockView;
     private TextView dateView;
     private Dialog pinDialog;
+    // android.window.OnBackAnimationCallback (API 34+), held as Object so
+    // this class loads on older runtimes; only touched behind SDK checks.
+    private Object backCallback;
     private boolean active;
     private boolean barsVisibleForDialog;
     private boolean pendingStart;
@@ -110,6 +113,7 @@ public class KidSpaceActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerBackCallback();
         active = KidStore.isActive(this);
         if (active) {
             buildActiveUi();
@@ -188,6 +192,7 @@ public class KidSpaceActivity extends Activity {
     protected void onDestroy() {
         sVisible = false;
         handler.removeCallbacks(clockTicker);
+        unregisterBackCallback();
         if (pinDialog != null) {
             pinDialog.dismiss();
             pinDialog = null;
@@ -200,9 +205,61 @@ public class KidSpaceActivity extends Activity {
     public void onBackPressed() {
         if (active) {
             // Kid Space is Home: Back must not reveal the normal launcher.
+            // Shipped launchers never finish() on Back in their normal
+            // state (Launcher3 routes it to a state callback); with the
+            // dedicated home task this is also the root activity.
             return;
         }
         super.onBackPressed();
+    }
+
+    /**
+     * Predictive-back consumption (API 34+), mirroring Launcher3's
+     * OnBackAnimationCallback: started/progressed/cancelled are no-ops so the
+     * gesture never previews the task underneath, and invoked Back is
+     * swallowed while Kid Space is active (finishes setup when inactive,
+     * matching the legacy default). Harmless where predictive back is not
+     * opted in — the legacy onBackPressed above remains the path there.
+     */
+    @SuppressWarnings("deprecation")
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 34 || backCallback != null) return;
+        android.window.OnBackAnimationCallback callback =
+                new android.window.OnBackAnimationCallback() {
+                    @Override
+                    public void onBackStarted(android.window.BackEvent event) {
+                    }
+
+                    @Override
+                    public void onBackProgressed(android.window.BackEvent event) {
+                    }
+
+                    @Override
+                    public void onBackCancelled() {
+                    }
+
+                    @Override
+                    public void onBackInvoked() {
+                        if (active) return;
+                        finish();
+                    }
+                };
+        try {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            backCallback = callback;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < 34 || backCallback == null) return;
+        try {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (android.window.OnBackInvokedCallback) backCallback);
+        } catch (Exception ignored) {
+        }
+        backCallback = null;
     }
 
     @Override
