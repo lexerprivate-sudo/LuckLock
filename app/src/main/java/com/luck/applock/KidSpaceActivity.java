@@ -601,6 +601,9 @@ public class KidSpaceActivity extends Activity {
         ScrollView scroll = findViewById(R.id.kidScroll);
         clockView = findViewById(R.id.kidClock);
         dateView = findViewById(R.id.kidDate);
+        View scrim = findViewById(R.id.kidScrim);
+        TextView section = findViewById(R.id.kidSectionLabel);
+        TextView footer = findViewById(R.id.kidFooterHint);
 
         parent.setOnClickListener(v -> showParentPinDialog());
         grid.removeAllViews();
@@ -614,6 +617,8 @@ public class KidSpaceActivity extends Activity {
             grid.setVisibility(View.GONE);
             search.setVisibility(View.GONE);
             rail.setVisibility(View.GONE);
+            applyWallpaperContrast(scrim, section, footer, empty,
+                    Collections.emptyList(), rail);
             enterImmersive();
             return;
         }
@@ -684,7 +689,69 @@ public class KidSpaceActivity extends Activity {
         } else {
             rail.setVisibility(View.GONE);
         }
+        applyWallpaperContrast(scrim, section, footer, empty, rows, rail);
         enterImmersive();
+    }
+
+    /**
+     * White-on-wallpaper text fails on bright wallpapers. When the system
+     * wallpaper's dominant color is light (WallpaperColors, API 27+),
+     * switch the home to dark ink on a light scrim — the same adaptive
+     * idea shipped launchers use. Dark wallpapers keep the original
+     * white-on-dark-scrim treatment untouched.
+     */
+    private boolean isLightWallpaper() {
+        if (Build.VERSION.SDK_INT < 27) return false;
+        try {
+            android.app.WallpaperManager wm =
+                    android.app.WallpaperManager.getInstance(this);
+            android.app.WallpaperColors colors = wm.getWallpaperColors(
+                    android.app.WallpaperManager.FLAG_SYSTEM);
+            if (colors == null || colors.getPrimaryColor() == null) return false;
+            int c = colors.getPrimaryColor().toArgb();
+            double lum = (0.299 * Color.red(c) + 0.587 * Color.green(c)
+                    + 0.114 * Color.blue(c)) / 255.0;
+            return lum > 0.62;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void applyWallpaperContrast(View scrim, TextView section,
+                                        TextView footer, TextView empty,
+                                        List<View> rows, LinearLayout rail) {
+        if (!isLightWallpaper()) return;
+        int ink = Color.parseColor("#111827");
+        if (scrim != null) {
+            scrim.setBackgroundResource(R.drawable.bg_home_scrim_light);
+        }
+        TextView[] texts = {clockView, dateView, section, footer, empty};
+        for (TextView tv : texts) {
+            if (tv != null) {
+                tv.setTextColor(ink);
+                tv.setShadowLayer(0f, 0f, 0f, 0);
+            }
+        }
+        for (View row : rows) {
+            if (!(row instanceof LinearLayout)) continue;
+            LinearLayout rowLayout = (LinearLayout) row;
+            if (rowLayout.getChildCount() > 1) {
+                View label = rowLayout.getChildAt(1);
+                if (label instanceof TextView) {
+                    ((TextView) label).setTextColor(ink);
+                    ((TextView) label).setShadowLayer(0f, 0f, 0f, 0);
+                }
+            }
+        }
+        if (rail != null) {
+            for (int i = 0; i < rail.getChildCount(); i++) {
+                View child = rail.getChildAt(i);
+                if (child instanceof TextView) {
+                    ((TextView) child).setTextColor(ink);
+                    ((TextView) child).setShadowLayer(0f, 0f, 0f, 0);
+                }
+            }
+        }
     }
 
     private List<KidApp> loadKidApps() {

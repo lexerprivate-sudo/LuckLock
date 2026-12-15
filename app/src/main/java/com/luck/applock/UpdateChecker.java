@@ -15,6 +15,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 /**
  * Checks the GitHub repo's latest Release for a newer LuckLock build and
@@ -46,12 +47,15 @@ public final class UpdateChecker {
         public final String versionName;  // e.g. "1.0.1"
         public final String apkUrl;
         public final String apkName;
+        public final String sha256;       // asset digest from the API, may be ""
 
-        UpdateInfo(String tag, String versionName, String apkUrl, String apkName) {
+        UpdateInfo(String tag, String versionName, String apkUrl, String apkName,
+                   String sha256) {
             this.tag = tag;
             this.versionName = versionName;
             this.apkUrl = apkUrl;
             this.apkName = apkName;
+            this.sha256 = sha256 == null ? "" : sha256;
         }
     }
 
@@ -114,6 +118,7 @@ public final class UpdateChecker {
 
             String apkUrl = null;
             String apkName = null;
+            String apkDigest = "";
             JSONArray assets = release.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
@@ -122,6 +127,7 @@ public final class UpdateChecker {
                     if (name.toLowerCase().endsWith(".apk")) {
                         apkName = name;
                         apkUrl = asset.optString("browser_download_url", "");
+                        apkDigest = asset.optString("digest", "");
                         break;
                     }
                 }
@@ -130,7 +136,8 @@ public final class UpdateChecker {
             String current = currentVersionName(context);
             if (apkUrl != null && !apkUrl.isEmpty()
                     && compareVersions(version, current) > 0) {
-                callback.onUpdateAvailable(new UpdateInfo(tag, version, apkUrl, apkName));
+                callback.onUpdateAvailable(
+                        new UpdateInfo(tag, version, apkUrl, apkName, apkDigest));
             } else {
                 callback.onUpToDate();
             }
@@ -148,16 +155,39 @@ public final class UpdateChecker {
                 ? "LuckLock-update.apk" : info.apkName.replaceAll("[^A-Za-z0-9._-]", "_");
         File dest = new File(dir, safeName);
         HttpURLConnection conn = openGet(info.apkUrl);
+        MessageDigest digest = null;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (Exception ignored) {
+        }
         try (InputStream in = conn.getInputStream();
              FileOutputStream out = new FileOutputStream(dest)) {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) {
                 out.write(buffer, 0, read);
+                if (digest != null) digest.update(buffer, 0, read);
             }
             out.flush();
         } finally {
             conn.disconnect();
+        }
+        // Integrity: verify against the digest GitHub reports for the
+        // asset when present; a corrupted/tampered download must never
+        // reach the installer.
+        String expected = info.sha256 == null ? "" : info.sha256.trim();
+        int colon = expected.indexOf(':');
+        if (colon >= 0) expected = expected.substring(colon + 1);
+        if (digest != null && !expected.isEmpty()) {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) {
+                hex.append(String.format("%02x", b & 0xff));
+            }
+            if (!hex.toString().equalsIgnoreCase(expected)) {
+                //noinspection ResultOfMethodCallIgnored
+                dest.delete();
+                throw new Exception("Download integrity check failed");
+            }
         }
         return dest;
     }
