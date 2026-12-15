@@ -57,9 +57,12 @@ public final class KidGuard {
     ));
 
     private static final long LAUNCH_GRACE_MS = 3_000L;
+    private static final long CACHE_TTL_MS = 60_000L;
     private static volatile long sPendingUntilMs;
     private static volatile Set<String> sLaunchers;
+    private static volatile long sLaunchersAtMs;
     private static volatile Set<String> sInputMethods;
+    private static volatile long sInputMethodsAtMs;
 
     private KidGuard() {}
 
@@ -119,9 +122,12 @@ public final class KidGuard {
 
     private static Set<String> launchers(Context context) {
         Set<String> cached = sLaunchers;
-        if (cached != null) return cached;
+        long now = System.currentTimeMillis();
+        if (cached != null && now - sLaunchersAtMs < CACHE_TTL_MS) return cached;
         synchronized (KidGuard.class) {
-            if (sLaunchers != null) return sLaunchers;
+            cached = sLaunchers;
+            now = System.currentTimeMillis();
+            if (cached != null && now - sLaunchersAtMs < CACHE_TTL_MS) return cached;
             Set<String> result = new HashSet<>();
             Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
             for (ResolveInfo ri : context.getPackageManager()
@@ -129,15 +135,19 @@ public final class KidGuard {
                 if (ri.activityInfo != null) result.add(ri.activityInfo.packageName);
             }
             sLaunchers = result;
+            sLaunchersAtMs = now;
             return result;
         }
     }
 
     private static Set<String> inputMethods(Context context) {
         Set<String> cached = sInputMethods;
-        if (cached != null) return cached;
+        long now = System.currentTimeMillis();
+        if (cached != null && now - sInputMethodsAtMs < CACHE_TTL_MS) return cached;
         synchronized (KidGuard.class) {
-            if (sInputMethods != null) return sInputMethods;
+            cached = sInputMethods;
+            now = System.currentTimeMillis();
+            if (cached != null && now - sInputMethodsAtMs < CACHE_TTL_MS) return cached;
             Set<String> result = new HashSet<>();
             InputMethodManager imm =
                     (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -147,6 +157,7 @@ public final class KidGuard {
                 }
             }
             sInputMethods = result;
+            sInputMethodsAtMs = now;
             return result;
         }
     }

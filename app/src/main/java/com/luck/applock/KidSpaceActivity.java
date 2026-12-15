@@ -824,6 +824,13 @@ public class KidSpaceActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (s != null && s.length() == 4) {
+                    // Auto-submit at 4 digits (posted to avoid re-entering
+                    // the click handler mid-text-change): one less tap to
+                    // leave Kid Space or confirm a new PIN. On a wrong PIN
+                    // the handler clears the field and shows the error.
+                    handler.post(() -> next.performClick());
+                }
             }
         });
         input.requestFocus();
