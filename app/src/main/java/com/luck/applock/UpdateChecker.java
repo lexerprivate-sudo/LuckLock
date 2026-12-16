@@ -121,14 +121,20 @@ public final class UpdateChecker {
             String apkDigest = "";
             JSONArray assets = release.optJSONArray("assets");
             if (assets != null) {
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject asset = assets.getJSONObject(i);
-                    String name = asset.optString("name", "");
-                    if (name.toLowerCase().endsWith(".apk")) {
-                        apkName = name;
-                        apkUrl = asset.optString("browser_download_url", "");
-                        apkDigest = asset.optString("digest", "");
-                        break;
+                // Prefer the signed release APK if a release ever ships
+                // side assets (debug/splits); fall back to the first APK.
+                for (int pass = 0; pass < 2 && apkUrl == null; pass++) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.getJSONObject(i);
+                        String name = asset.optString("name", "");
+                        String lower = name.toLowerCase();
+                        boolean prefer = pass == 0 && lower.contains("release");
+                        if (lower.endsWith(".apk") && (prefer || pass == 1)) {
+                            apkName = name;
+                            apkUrl = asset.optString("browser_download_url", "");
+                            apkDigest = asset.optString("digest", "");
+                            break;
+                        }
                     }
                 }
             }

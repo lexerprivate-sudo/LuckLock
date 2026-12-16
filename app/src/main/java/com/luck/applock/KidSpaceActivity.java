@@ -6,7 +6,10 @@ import android.app.AppOpsManager;
 import android.app.Dialog;
 import android.app.KeyguardManager;
 import android.app.role.RoleManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -108,6 +111,25 @@ public class KidSpaceActivity extends Activity {
     private boolean pendingStart;
     private int pendingStartRetries;
     private boolean builtAfterUnlock;
+    private boolean timeReceiverRegistered;
+    private View activeScrim;
+    private TextView activeEmpty;
+    private List<View> activeCells = new ArrayList<>();
+
+    // Minute-aligned clock + wallpaper-change refresh while the home face
+    // is resumed (the 30s ticker remains as a safety net).
+    private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!active) return;
+            updateClock();
+            if (intent != null
+                    && Intent.ACTION_WALLPAPER_CHANGED.equals(intent.getAction())) {
+                applyWallpaperContrast(activeScrim, activeEmpty, activeCells);
+                showSystemBars(isLightWallpaper());
+            }
+        }
+    };
 
     public static boolean isVisible() {
         return sVisible;
@@ -183,6 +205,7 @@ public class KidSpaceActivity extends Activity {
         if (active) {
             maybeRebuildAfterUnlock();
             sVisible = true;
+            registerTimeReceiver();
             MonitoringStarter.ensureRunning(this);
             updateClock();
             handler.removeCallbacks(clockTicker);
@@ -202,6 +225,7 @@ public class KidSpaceActivity extends Activity {
     protected void onPause() {
         sVisible = false;
         handler.removeCallbacks(clockTicker);
+        unregisterTimeReceiver();
         super.onPause();
     }
 
@@ -613,6 +637,8 @@ public class KidSpaceActivity extends Activity {
         View scrim = findViewById(R.id.kidScrim);
         clockView = findViewById(R.id.kidClock);
         dateView = findViewById(R.id.kidDate);
+        activeScrim = findViewById(R.id.kidScrim);
+        activeEmpty = empty;
 
         parent.setOnClickListener(v -> showParentPinDialog());
         // Long-pressing empty wallpaper also opens the parent PIN prompt
@@ -661,6 +687,12 @@ public class KidSpaceActivity extends Activity {
         }
         grid.removeAllViews();
         updateClock();
+        // Arm clock updates here too: activation via the Start tap swaps
+        // content in-place without an onResume, so onResume-only arming
+        // left the home clock frozen until the next pause/resume.
+        registerTimeReceiver();
+        handler.removeCallbacks(clockTicker);
+        handler.postDelayed(clockTicker, 30_000L);
 
         List<KidApp> apps = loadKidApps();
         if (apps.isEmpty()) {
@@ -668,6 +700,7 @@ public class KidSpaceActivity extends Activity {
             empty.setVisibility(View.VISIBLE);
             grid.setVisibility(View.GONE);
             search.setVisibility(View.GONE);
+            activeCells = Collections.emptyList();
             applyWallpaperContrast(scrim, empty, Collections.emptyList());
             enterImmersive();
             return;
@@ -675,6 +708,7 @@ public class KidSpaceActivity extends Activity {
         empty.setVisibility(View.GONE);
         grid.setVisibility(View.VISIBLE);
         List<View> cells = addAppGrid(grid, apps);
+        activeCells = cells;
 
         // Search pill (pinned at the bottom, Pixel-style) when there are
         // many allowed apps; filters grid cells live.
@@ -755,6 +789,29 @@ public class KidSpaceActivity extends Activity {
         if (active && !builtAfterUnlock && isUserUnlockedNow()) {
             buildActiveUi();
         }
+    }
+
+    private void registerTimeReceiver() {
+        if (timeReceiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_TIME_TICK);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            filter.addAction(Intent.ACTION_WALLPAPER_CHANGED);
+            registerReceiver(timeReceiver, filter);
+            timeReceiverRegistered = true;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void unregisterTimeReceiver() {
+        if (!timeReceiverRegistered) return;
+        try {
+            unregisterReceiver(timeReceiver);
+        } catch (Exception ignored) {
+        }
+        timeReceiverRegistered = false;
     }
 
     private boolean isUserUnlockedNow() {
