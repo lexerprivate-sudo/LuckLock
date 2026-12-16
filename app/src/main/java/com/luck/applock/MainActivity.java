@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private Button stopButton;
     private TextView updateStatusView;
     private boolean updatePrompted = false;
+    private Dialog updateDialog;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -800,7 +801,7 @@ public class MainActivity extends Activity {
         return divider;
     }
 
-    private void showMessageDialog(String title, String message,
+    private Dialog showMessageDialog(String title, String message,
                                    String positiveLabel, int positiveColor,
                                    String negativeLabel, Runnable onPositive) {
         LinearLayout panel = dialogPanel(title);
@@ -825,6 +826,7 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             onPositive.run();
         });
+        return dialog;
     }
 
     private Dialog showProgressDialog(String title, String message) {
@@ -1151,11 +1153,15 @@ public class MainActivity extends Activity {
 
     private void showUpdateDialog(UpdateChecker.UpdateInfo info) {
         if (isFinishing() || isDestroyed()) return;
-        showMessageDialog("Update available",
+        // Auto-check on launch and a manual footer tap can race: never
+        // stack a second update dialog over the first.
+        if (updateDialog != null && updateDialog.isShowing()) return;
+        updateDialog = showMessageDialog("Update available",
                 "LuckLock " + info.tag + " is ready to install. "
                         + "Your settings and active lock are kept.",
                 "Download & install", ACCENT, "Later",
                 () -> downloadAndInstall(info));
+        updateDialog.setOnDismissListener(d -> updateDialog = null);
     }
 
     private void downloadAndInstall(UpdateChecker.UpdateInfo info) {

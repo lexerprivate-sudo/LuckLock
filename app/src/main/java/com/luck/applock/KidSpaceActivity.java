@@ -47,7 +47,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -593,21 +592,36 @@ public class KidSpaceActivity extends Activity {
         active = true;
         setContentView(R.layout.activity_kid_space_active);
 
-        TextView parent = findViewById(R.id.kidParentButton);
+        ImageView parent = findViewById(R.id.kidParentButton);
         LinearLayout grid = findViewById(R.id.kidAppGrid);
         TextView empty = findViewById(R.id.kidEmpty);
         EditText search = findViewById(R.id.kidSearch);
-        LinearLayout rail = findViewById(R.id.kidAlphaRail);
-        ScrollView scroll = findViewById(R.id.kidScroll);
+        View scrim = findViewById(R.id.kidScrim);
         clockView = findViewById(R.id.kidClock);
         dateView = findViewById(R.id.kidDate);
-        View scrim = findViewById(R.id.kidScrim);
-        TextView section = findViewById(R.id.kidSectionLabel);
-        TextView footer = findViewById(R.id.kidFooterHint);
 
         parent.setOnClickListener(v -> showParentPinDialog());
+        // Long-pressing empty wallpaper also opens the parent PIN prompt
+        // (gear button remains the discoverable path).
+        View homeRoot = findViewById(R.id.kidHomeRoot);
+        if (homeRoot != null) {
+            homeRoot.setOnLongClickListener(v -> {
+                if (active) showParentPinDialog();
+                return true;
+            });
+            // Keep the bottom search pill above the IME (like Pixel's
+            // search bar): pad the home surface by the keyboard inset.
+            if (Build.VERSION.SDK_INT >= 30) {
+                homeRoot.setOnApplyWindowInsetsListener((v, insets) -> {
+                    int imeBottom = insets.getInsets(
+                            android.view.WindowInsets.Type.ime()).bottom;
+                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(),
+                            v.getPaddingRight(), imeBottom);
+                    return insets;
+                });
+            }
+        }
         grid.removeAllViews();
-        rail.removeAllViews();
         updateClock();
 
         List<KidApp> apps = loadKidApps();
@@ -616,19 +630,16 @@ public class KidSpaceActivity extends Activity {
             empty.setVisibility(View.VISIBLE);
             grid.setVisibility(View.GONE);
             search.setVisibility(View.GONE);
-            rail.setVisibility(View.GONE);
-            applyWallpaperContrast(scrim, section, footer, empty,
-                    Collections.emptyList(), rail);
+            applyWallpaperContrast(scrim, empty, Collections.emptyList());
             enterImmersive();
             return;
         }
         empty.setVisibility(View.GONE);
         grid.setVisibility(View.VISIBLE);
-        List<View> rows = addAppList(grid, apps);
+        List<View> cells = addAppGrid(grid, apps);
 
-        // Niagara-style fast access on the allowed-apps list: a search
-        // filter when there are many apps, and a right-edge alphabet rail
-        // ("Wave Alphabet") for one-handed jumps through the list.
+        // Search pill (pinned at the bottom, Pixel-style) when there are
+        // many allowed apps; filters grid cells live.
         if (apps.size() > 8) {
             search.setVisibility(View.VISIBLE);
             search.addTextChangedListener(new TextWatcher() {
@@ -648,7 +659,7 @@ public class KidSpaceActivity extends Activity {
                     for (int i = 0; i < apps.size(); i++) {
                         boolean show = q.isEmpty() || apps.get(i).label
                                 .toLowerCase(Locale.ROOT).contains(q);
-                        rows.get(i).setVisibility(show ? View.VISIBLE : View.GONE);
+                        cells.get(i).setVisibility(show ? View.VISIBLE : View.GONE);
                         if (show) visible++;
                     }
                     if (visible == 0) {
@@ -663,33 +674,7 @@ public class KidSpaceActivity extends Activity {
             search.setVisibility(View.GONE);
         }
 
-        if (apps.size() > 6) {
-            LinkedHashSet<Character> initials = new LinkedHashSet<>();
-            for (KidApp app : apps) {
-                initials.add(initialOf(app.label));
-            }
-            if (initials.size() > 1) {
-                for (char initial : initials) {
-                    TextView letter = text(String.valueOf(initial), 11, Color.WHITE, true);
-                    letter.setShadowLayer(5f, 0f, 1.5f, 0x99000000);
-                    letter.setGravity(Gravity.CENTER);
-                    letter.setMinimumHeight(dp(26));
-                    letter.setContentDescription("Apps starting with " + initial);
-                    letter.setOnClickListener(
-                            v -> scrollToFirst(scroll, grid, rows, apps, initial));
-                    rail.addView(letter);
-                }
-                rail.setVisibility(View.VISIBLE);
-                View content = (View) grid.getParent();
-                content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
-                        dp(44), content.getPaddingBottom());
-            } else {
-                rail.setVisibility(View.GONE);
-            }
-        } else {
-            rail.setVisibility(View.GONE);
-        }
-        applyWallpaperContrast(scrim, section, footer, empty, rows, rail);
+        applyWallpaperContrast(scrim, empty, cells);
         enterImmersive();
     }
 
@@ -708,47 +693,46 @@ public class KidSpaceActivity extends Activity {
             android.app.WallpaperColors colors = wm.getWallpaperColors(
                     android.app.WallpaperManager.FLAG_SYSTEM);
             if (colors == null || colors.getPrimaryColor() == null) return false;
-            int c = colors.getPrimaryColor().toArgb();
-            double lum = (0.299 * Color.red(c) + 0.587 * Color.green(c)
-                    + 0.114 * Color.blue(c)) / 255.0;
+            double lum = luminance(colors.getPrimaryColor().toArgb());
+            try {
+                if (colors.getSecondaryColor() != null) {
+                    lum = (lum + luminance(colors.getSecondaryColor().toArgb())) / 2.0;
+                }
+            } catch (Exception ignored) {
+            }
             return lum > 0.62;
         } catch (Exception ignored) {
             return false;
         }
     }
 
-    private void applyWallpaperContrast(View scrim, TextView section,
-                                        TextView footer, TextView empty,
-                                        List<View> rows, LinearLayout rail) {
+    private static double luminance(int argb) {
+        return (0.299 * Color.red(argb) + 0.587 * Color.green(argb)
+                + 0.114 * Color.blue(argb)) / 255.0;
+    }
+
+    private void applyWallpaperContrast(View scrim, TextView empty,
+                                        List<View> cells) {
         if (!isLightWallpaper()) return;
         int ink = Color.parseColor("#111827");
         if (scrim != null) {
             scrim.setBackgroundResource(R.drawable.bg_home_scrim_light);
         }
-        TextView[] texts = {clockView, dateView, section, footer, empty};
+        TextView[] texts = {clockView, dateView, empty};
         for (TextView tv : texts) {
             if (tv != null) {
                 tv.setTextColor(ink);
                 tv.setShadowLayer(0f, 0f, 0f, 0);
             }
         }
-        for (View row : rows) {
-            if (!(row instanceof LinearLayout)) continue;
-            LinearLayout rowLayout = (LinearLayout) row;
-            if (rowLayout.getChildCount() > 1) {
-                View label = rowLayout.getChildAt(1);
+        for (View cell : cells) {
+            if (!(cell instanceof LinearLayout)) continue;
+            LinearLayout cellLayout = (LinearLayout) cell;
+            if (cellLayout.getChildCount() > 1) {
+                View label = cellLayout.getChildAt(1);
                 if (label instanceof TextView) {
                     ((TextView) label).setTextColor(ink);
                     ((TextView) label).setShadowLayer(0f, 0f, 0f, 0);
-                }
-            }
-        }
-        if (rail != null) {
-            for (int i = 0; i < rail.getChildCount(); i++) {
-                View child = rail.getChildAt(i);
-                if (child instanceof TextView) {
-                    ((TextView) child).setTextColor(ink);
-                    ((TextView) child).setShadowLayer(0f, 0f, 0f, 0);
                 }
             }
         }
@@ -774,61 +758,56 @@ public class KidSpaceActivity extends Activity {
         return apps;
     }
 
-    private List<View> addAppList(LinearLayout grid, List<KidApp> apps) {
-        List<View> rows = new ArrayList<>();
-        for (KidApp app : apps) {
-            View row = appRow(app);
-            rows.add(row);
-            grid.addView(row);
+    /**
+     * Default-home icon grid (4 columns, Pixel-style): icon over label
+     * directly on the wallpaper, no cards or section chrome. Returns the
+     * cells in app order for search filtering/contrast application.
+     */
+    private List<View> addAppGrid(LinearLayout grid, List<KidApp> apps) {
+        List<View> cells = new ArrayList<>();
+        LinearLayout row = null;
+        for (int i = 0; i < apps.size(); i++) {
+            if (i % 4 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, 0, 0, dp(6));
+                grid.addView(row);
+            }
+            View cell = appCell(apps.get(i));
+            cells.add(cell);
+            row.addView(cell, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
-        return rows;
+        return cells;
     }
 
-    private View appRow(KidApp app) {
-        // Niagara-style row: icon + label directly on the background,
-        // left-aligned with a generous touch target — no card chrome.
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), dp(12), dp(8), dp(12));
-        row.setMinimumHeight(dp(68));
-        row.setBackgroundResource(selectableItemBackground());
-        row.setContentDescription(app.label);
+    private View appCell(KidApp app) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(6), dp(12), dp(6), dp(12));
+        cell.setMinimumHeight(dp(96));
+        cell.setBackgroundResource(selectableItemBackground());
+        cell.setContentDescription(app.label);
 
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(app.icon);
-        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        cell.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(52)));
 
-        TextView label = text(app.label, 17, Color.WHITE, false);
+        TextView label = text(app.label, 12, Color.WHITE, false);
         label.setShadowLayer(6f, 0f, 2f, 0x99000000);
+        label.setGravity(Gravity.CENTER);
         label.setMaxLines(1);
         label.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        labelLp.leftMargin = dp(18);
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelLp.topMargin = dp(6);
         label.setLayoutParams(labelLp);
-        row.addView(label);
+        cell.addView(label);
 
-        row.setOnClickListener(v -> launchKidApp(app.pkg));
-        return row;
-    }
-
-    private static char initialOf(String label) {
-        if (label == null || label.isEmpty()) return '#';
-        char c = Character.toUpperCase(label.charAt(0));
-        return (c >= 'A' && c <= 'Z') ? c : '#';
-    }
-
-    private void scrollToFirst(ScrollView scroll, LinearLayout grid,
-                               List<View> rows, List<KidApp> apps, char initial) {
-        for (int i = 0; i < apps.size(); i++) {
-            if (rows.get(i).getVisibility() == View.VISIBLE
-                    && initialOf(apps.get(i).label) == initial) {
-                int y = grid.getTop() + rows.get(i).getTop() - dp(6);
-                scroll.smoothScrollTo(0, Math.max(0, y));
-                return;
-            }
-        }
+        cell.setOnClickListener(v -> launchKidApp(app.pkg));
+        return cell;
     }
 
     private void launchKidApp(String pkg) {
@@ -998,9 +977,13 @@ public class KidSpaceActivity extends Activity {
                 if (s != null && s.length() == 4) {
                     // Auto-submit at 4 digits (posted to avoid re-entering
                     // the click handler mid-text-change): one less tap to
-                    // leave Kid Space or confirm a new PIN. On a wrong PIN
+                    // leave Kid Space or confirm a new PIN. Guarded by
+                    // isShowing so a dialog dismissed in the same beat
+                    // (Back) cannot fire a stale click. On a wrong PIN
                     // the handler clears the field and shows the error.
-                    handler.post(() -> next.performClick());
+                    handler.post(() -> {
+                        if (dialog.isShowing()) next.performClick();
+                    });
                 }
             }
         });
