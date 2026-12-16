@@ -107,6 +107,7 @@ public class KidSpaceActivity extends Activity {
     private boolean barsVisibleForDialog;
     private boolean pendingStart;
     private int pendingStartRetries;
+    private boolean builtAfterUnlock;
 
     public static boolean isVisible() {
         return sVisible;
@@ -120,6 +121,12 @@ public class KidSpaceActivity extends Activity {
         // launchers set this in onCreate). Setup keeps its opaque layout.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
         getWindow().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Edge-to-edge like shipped launchers: content draws behind
+            // the (always-visible, transparent) system bars; insets are
+            // applied as padding on the home surface.
+            getWindow().setDecorFitsSystemWindows(false);
+        }
         registerBackCallback();
         active = KidStore.isActive(this);
         if (active) {
@@ -143,6 +150,8 @@ public class KidSpaceActivity extends Activity {
             if (!active) {
                 active = true;
                 buildActiveUi();
+            } else {
+                maybeRebuildAfterUnlock();
             }
             return;
         }
@@ -172,6 +181,7 @@ public class KidSpaceActivity extends Activity {
             }
         }
         if (active) {
+            maybeRebuildAfterUnlock();
             sVisible = true;
             MonitoringStarter.ensureRunning(this);
             updateClock();
@@ -272,7 +282,10 @@ public class KidSpaceActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && active && !barsVisibleForDialog) enterImmersive();
+        if (hasFocus && active) {
+            maybeRebuildAfterUnlock();
+            if (!barsVisibleForDialog) enterImmersive();
+        }
     }
 
     // ------------------------------------------------------------- setup UI
@@ -590,6 +603,7 @@ public class KidSpaceActivity extends Activity {
 
     private void buildActiveUi() {
         active = true;
+        builtAfterUnlock = isUserUnlockedNow();
         setContentView(R.layout.activity_kid_space_active);
 
         ImageView parent = findViewById(R.id.kidParentButton);
@@ -609,17 +623,41 @@ public class KidSpaceActivity extends Activity {
                 if (active) showParentPinDialog();
                 return true;
             });
-            // Keep the bottom search pill above the IME (like Pixel's
-            // search bar): pad the home surface by the keyboard inset.
-            if (Build.VERSION.SDK_INT >= 30) {
-                homeRoot.setOnApplyWindowInsetsListener((v, insets) -> {
-                    int imeBottom = insets.getInsets(
+            // Edge-to-edge insets like shipped launchers: wallpaper bleeds
+            // behind the transparent bars; content is padded by status/
+            // cutout (top/sides) and nav/IME (bottom) insets.
+            homeRoot.setOnApplyWindowInsetsListener((v, insets) -> {
+                int top = 0;
+                int bottom = 0;
+                int left = 0;
+                int right = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets sb = insets.getInsetsIgnoringVisibility(
+                            android.view.WindowInsets.Type.statusBars()
+                                    | android.view.WindowInsets.Type.displayCutout());
+                    android.graphics.Insets nb = insets.getInsetsIgnoringVisibility(
+                            android.view.WindowInsets.Type.navigationBars());
+                    int ime = insets.getInsets(
                             android.view.WindowInsets.Type.ime()).bottom;
-                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(),
-                            v.getPaddingRight(), imeBottom);
-                    return insets;
-                });
-            }
+                    top = sb.top;
+                    left = sb.left;
+                    right = sb.right;
+                    bottom = Math.max(nb.bottom, ime);
+                } else {
+                    // Pre-30: status_bar_height resource (IME handled by
+                    // adjustResize on these versions).
+                    try {
+                        int resId = getResources().getIdentifier(
+                                "status_bar_height", "dimen", "android");
+                        if (resId > 0) {
+                            top = getResources().getDimensionPixelSize(resId);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                v.setPadding(left, top, right, bottom);
+                return insets;
+            });
         }
         grid.removeAllViews();
         updateClock();
@@ -704,6 +742,25 @@ public class KidSpaceActivity extends Activity {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /**
+     * directBootAware first build (before first unlock) can only see
+     * device-encrypted apps — credential-encrypted apps' labels/icons
+     * fail to load and are skipped. Rebuild once unlocked. Checked from
+     * onResume, onNewIntent (HOME press) and window-focus regain
+     * (keyguard dismiss does not pause/resume the home activity).
+     */
+    private void maybeRebuildAfterUnlock() {
+        if (active && !builtAfterUnlock && isUserUnlockedNow()) {
+            buildActiveUi();
+        }
+    }
+
+    private boolean isUserUnlockedNow() {
+        android.os.UserManager um =
+                (android.os.UserManager) getSystemService(android.content.Context.USER_SERVICE);
+        return um == null || um.isUserUnlocked();
     }
 
     private static double luminance(int argb) {
@@ -1267,39 +1324,50 @@ public class KidSpaceActivity extends Activity {
 
     // ------------------------------------------------------------- system bars
 
+    // Like shipped launchers, the system bars stay VISIBLE and transparent
+    // over the wallpaper (edge-to-edge); icon appearance flips with
+    // wallpaper luminance. Hiding them (immersive) was the biggest
+    // "fullscreen overlay app" tell vs. a real home screen.
     @SuppressWarnings("deprecation")
     private void enterImmersive() {
         if (!active || barsVisibleForDialog) return;
-        Window window = getWindow();
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars()
-                        | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
-        }
-        window.getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        showSystemBars(isLightWallpaper());
     }
 
     @SuppressWarnings("deprecation")
     private void exitImmersive() {
+        // Setup face has an opaque light background -> dark icons. A PIN
+        // dialog over the active home keeps wallpaper-matched icons.
+        showSystemBars(active ? isLightWallpaper() : true);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showSystemBars(boolean lightIcons) {
         Window window = getWindow();
+        if (window == null) return;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
                 controller.show(WindowInsets.Type.statusBars()
                         | WindowInsets.Type.navigationBars());
+                int appearance = lightIcons
+                        ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                        : 0;
+                controller.setSystemBarsAppearance(appearance,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                return;
             }
         }
-        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (lightIcons) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        window.getDecorView().setSystemUiVisibility(flags);
     }
 
     // ------------------------------------------------------------- UI helpers
