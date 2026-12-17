@@ -111,6 +111,7 @@ public class KidSpaceActivity extends Activity {
     private boolean pendingStart;
     private int pendingStartRetries;
     private boolean builtAfterUnlock;
+    private int activeBuildGeneration;
     private boolean timeReceiverRegistered;
     private View activeScrim;
     private TextView activeEmpty;
@@ -316,6 +317,7 @@ public class KidSpaceActivity extends Activity {
 
     private void buildSetupUi() {
         active = false;
+        activeBuildGeneration++;
         setContentView(R.layout.activity_kid_space);
         // The layout is intentionally simple; the views below are filled by
         // the code in onCreate/onResume. This method exists so the setup
@@ -694,7 +696,22 @@ public class KidSpaceActivity extends Activity {
         handler.removeCallbacks(clockTicker);
         handler.postDelayed(clockTicker, 30_000L);
 
-        List<KidApp> apps = loadKidApps();
+        final int generation = ++activeBuildGeneration;
+        activeCells = Collections.emptyList();
+        enterImmersive();
+        new Thread(() -> {
+            List<KidApp> loadedApps = loadKidApps();
+            handler.post(() -> {
+                if (generation == activeBuildGeneration && active && !isFinishing()) {
+                    populateActiveApps(grid, empty, search, scrim, loadedApps);
+                }
+            });
+        }, "kid-apps-load").start();
+    }
+
+    private void populateActiveApps(LinearLayout grid, TextView empty,
+                                    EditText search, View scrim,
+                                    List<KidApp> apps) {
         if (apps.isEmpty()) {
             empty.setText("No apps chosen yet.\nOpen LuckLock and add apps to Kid Space.");
             empty.setVisibility(View.VISIBLE);

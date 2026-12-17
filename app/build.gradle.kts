@@ -36,8 +36,8 @@ android {
         applicationId = "com.luck.applock"
         minSdk = 26
         targetSdk = 32
-        versionCode = 17
-        versionName = "1.0.16"
+        versionCode = 18
+        versionName = "1.0.17"
     }
 
     buildTypes {
