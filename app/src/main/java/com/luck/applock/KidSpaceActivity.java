@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -111,6 +112,7 @@ public class KidSpaceActivity extends Activity {
     private boolean pendingStart;
     private int pendingStartRetries;
     private boolean builtAfterUnlock;
+    private int builtOrientation;
     private int activeBuildGeneration;
     private boolean timeReceiverRegistered;
     private View activeScrim;
@@ -189,6 +191,17 @@ public class KidSpaceActivity extends Activity {
         }
         buildSetupUi();
         loadAppsAsync();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Reflow the grid for the new orientation (handled via configChanges,
+        // so no recreation). Orientation-only: keyboard/resize config changes
+        // must not rebuild (would lose search text/focus mid-typing).
+        if (active && newConfig.orientation != builtOrientation) {
+            buildActiveUi();
+        }
     }
 
     @Override
@@ -630,6 +643,7 @@ public class KidSpaceActivity extends Activity {
     private void buildActiveUi() {
         active = true;
         builtAfterUnlock = isUserUnlockedNow();
+        builtOrientation = getResources().getConfiguration().orientation;
         setContentView(R.layout.activity_kid_space_active);
 
         ImageView parent = findViewById(R.id.kidParentButton);
@@ -896,9 +910,12 @@ public class KidSpaceActivity extends Activity {
      */
     private List<View> addAppGrid(LinearLayout grid, List<KidApp> apps) {
         List<View> cells = new ArrayList<>();
+        // 4 columns on phones (portrait), 6 on wide/landscape/foldable
+        // surfaces so cells don't squash when rotated.
+        int cols = getResources().getConfiguration().screenWidthDp >= 600 ? 6 : 4;
         LinearLayout row = null;
         for (int i = 0; i < apps.size(); i++) {
-            if (i % 4 == 0) {
+            if (i % cols == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setPadding(0, 0, 0, dp(6));
